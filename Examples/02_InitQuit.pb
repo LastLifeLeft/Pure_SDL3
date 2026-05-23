@@ -18,7 +18,6 @@ ProcedureC MainThreadCallback(*UserData)
     CallbackFired = *UserData    ; store the userdata sentinel so we can verify it
 EndProcedure
 
-
 If OpenConsole()
 
     If Not SDL3::LoadLibrary(#PB_Compiler_FilePath + "../SDL3.dll")
@@ -92,3 +91,9 @@ If OpenConsole()
     Input()
     CloseConsole()
 EndIf
+
+; IDE Options = PureBasic 6.40 (Windows - x64)
+; CursorPosition = 19
+; Folding = 9
+; EnableXP
+; DPIAware

@@ -7,12 +7,12 @@
   <section name="data">
     <explorer view="C:\ProgramData\PureBasic\Examples\" pattern="0"/>
     <log show="1"/>
-    <lastopen date="2026-05-23 04:51" user="lastlife" host="DESKTOP-7SK2AMF"/>
+    <lastopen date="2026-05-24 00:57" user="lastlife" host="DESKTOP-7SK2AMF"/>
   </section>
   <section name="files">
     <file name="Examples\02_InitQuit.pb">
       <config load="0" scan="1" panel="1" warn="1" lastopen="1" sortindex="1" panelstate="++"/>
-      <fingerprint md5="0d7253c461807f3b0ff7be72555122b4"/>
+      <fingerprint md5="e0c420eb6432d76eab515c45db5e32ac"/>
     </file>
     <file name="Examples\01_Version.pb">
       <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
@@ -20,7 +20,79 @@
     </file>
     <file name="Modules\SDL3.pbi">
       <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
-      <fingerprint md5="ee8a39ba1384ffb4220e587a67b077c3"/>
+      <fingerprint md5="48841dbc0fb6a754a6c63823a3fa111e"/>
+    </file>
+    <file name="Examples\03_Hints.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="2161d9ceba6336754bae9e86358f7f51"/>
+    </file>
+    <file name="Examples\04_Log.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="e9b8087daddfb2afcf46967a709917bb"/>
+    </file>
+    <file name="Examples\05_Properties.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="c945faa2068dcacf43e02fa4c109fa4d"/>
+    </file>
+    <file name="Examples\06_Assert.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="6a44f4831c80deea9dc7fc6c55a2f119"/>
+    </file>
+    <file name="Examples\07_Events.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="8a2f968151b3507e5a9ef171cce26bfb"/>
+    </file>
+    <file name="Examples\08_EventLayout.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="604ac688f53d45ac450c4cff3bdf655c"/>
+    </file>
+    <file name="Examples\09_ScancodeKeycode.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="25f1f6cfd1ae9fd6b897b5298fe33580"/>
+    </file>
+    <file name="Examples\10_KeyboardMouse.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="e2e23fcbb8ae7d98770b0b02fea167a4"/>
+    </file>
+    <file name="Examples\11_Joystick.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="48e681709149e896b37e2f393c19c79b"/>
+    </file>
+    <file name="Examples\12_Gamepad.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="a9f33c67efa469c7c8ad2cf5201da39b"/>
+    </file>
+    <file name="Examples\13_TouchPenSensor.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="7289165b35af1416edfe7972cd7fa320"/>
+    </file>
+    <file name="Examples\14_Window.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="a15a90e9fcb514c6dded70479842bd0f"/>
+    </file>
+    <file name="Examples\15_Renderer.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="919090edc8a6853ed8a8a24a327a15f7"/>
+    </file>
+    <file name="Examples\16_GPU.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="c431a34752a72afb293233e5d652390d"/>
+    </file>
+    <file name="Examples\17_Triangle.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="2eae58e5cc1de07b5159fb41c72219af"/>
+    </file>
+    <file name="Examples\18_TexturedQuad.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="52d2f1d9fb3cb2d00d77f8a44040a25f"/>
+    </file>
+    <file name="Examples\19_DepthCube.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="df8a8efbc11234c381262b92fa128765"/>
+    </file>
+    <file name="Examples\20_StencilMask.pb">
+      <config load="0" scan="1" panel="1" warn="1" lastopen="0" sortindex="999" panelstate="++"/>
+      <fingerprint md5="02b1820cb42781912697620a9c7c7c44"/>
     </file>
   </section>
   <section name="targets">
@@ -32,6 +104,16 @@
     <target name="Example 02 - InitQuit" enabled="1" default="1">
       <inputfile value="Examples\02_InitQuit.pb"/>
       <outputfile value="Example 2.exe"/>
+      <options xpskin="1" dpiaware="1" debug="1" optimizer="0"/>
+    </target>
+    <target name="Example 03 - Hints" enabled="1" default="0">
+      <inputfile value="Examples\03_Hints.pb"/>
+      <outputfile value="Example 3.exe"/>
+      <options xpskin="1" dpiaware="1" debug="1" optimizer="0"/>
+    </target>
+    <target name="Example 04 - Log" enabled="1" default="0">
+      <inputfile value="Examples\04_Log.pb"/>
+      <outputfile value="Example 4.exe"/>
       <options xpskin="1" dpiaware="1" debug="1" optimizer="0"/>
     </target>
   </section>

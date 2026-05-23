@@ -458,14 +458,14 @@ DeclareModule SDL3
     Structure SDL_GPUDepthStencilTargetInfo Align #PB_Structure_AlignC
         *texture                  ; SDL_GPUTexture *
         clear_depth.f
-        load_op.l
-        store_op.l
-        stencil_load_op.l
-        stencil_store_op.l
+        load_op.l                 ; SDL_GPULoadOp
+        store_op.l                ; SDL_GPUStoreOp
+        stencil_load_op.l         ; SDL_GPULoadOp
+        stencil_store_op.l        ; SDL_GPUStoreOp
         cycle.b
-        clear_stencil.b
-        mip_level.b
-        layer.b
+        clear_stencil.b           ; Uint8 (used when stencil_load_op = CLEAR)
+        padding1.b
+        padding2.b
     EndStructure
 
     Structure SDL_GPUViewport Align #PB_Structure_AlignC
@@ -724,6 +724,29 @@ DeclareModule SDL3
     Structure SDL_GPUTextureSamplerBinding Align #PB_Structure_AlignC
         *texture
         *sampler
+    EndStructure
+
+    ; Indirect-draw arg records - the GPU reads an array of these out of a
+    ; storage buffer. first_instance is also called "base_instance" elsewhere.
+    Structure SDL_GPUIndirectDrawCommand Align #PB_Structure_AlignC
+        num_vertices.l
+        num_instances.l
+        first_vertex.l
+        first_instance.l
+    EndStructure
+
+    Structure SDL_GPUIndexedIndirectDrawCommand Align #PB_Structure_AlignC
+        num_indices.l
+        num_instances.l
+        first_index.l
+        vertex_offset.l       ; Sint32 (signed - lets you point into a base vertex slice)
+        first_instance.l
+    EndStructure
+
+    Structure SDL_GPUIndirectDispatchCommand Align #PB_Structure_AlignC
+        groupcount_x.l
+        groupcount_y.l
+        groupcount_z.l
     EndStructure
 
     Structure SDL_GPUBlitRegion Align #PB_Structure_AlignC
@@ -2737,6 +2760,36 @@ DeclareModule SDL3
     Declare   DispatchGPUComputeIndirect(*ComputePass, *Buffer, Offset.l)
     Declare   BindGPUComputeStorageBuffers(*ComputePass, FirstSlot.l, *StorageBuffers, NumBindings.l)
     Declare   BindGPUComputeStorageTextures(*ComputePass, FirstSlot.l, *StorageTextures, NumBindings.l)
+
+    ; --- Phase 3E ---
+    ; Capability queries - call before / after device creation to validate support.
+    Declare.b GPUSupportsShaderFormats(FormatFlags.l, Name.s)
+    Declare.b GPUSupportsProperties(Props.l)
+    Declare.b GPUTextureSupportsFormat(*Device, Format.l, Type.l, Usage.l)
+    Declare.b GPUTextureSupportsSampleCount(*Device, Format.l, SampleCount.l)
+    Declare.l GPUTextureFormatTexelBlockSize(Format.l)
+
+    ; Render-pass dynamic state (stencil ref + blend constants).
+    Declare   SetGPUStencilReference(*RenderPass, Reference.a)
+    Declare   SetGPUBlendConstants(*RenderPass, *BlendConstants.SDL_FColor)
+
+    ; --- Phase 3F mop-up ---
+    ; Copy-pass extras (download + buffer/texture-to-buffer/texture).
+    Declare   DownloadFromGPUBuffer(*CopyPass, *Source.SDL_GPUBufferRegion, *Destination.SDL_GPUTransferBufferLocation)
+    Declare   CopyGPUBufferToBuffer(*CopyPass, *Source.SDL_GPUBufferLocation, *Destination.SDL_GPUBufferLocation, Size.l, Cycle.b)
+    Declare   CopyGPUTextureToTexture(*CopyPass, *Source.SDL_GPUTextureLocation, *Destination.SDL_GPUTextureLocation, W.l, H.l, D.l, Cycle.b)
+
+    ; Indirect draws (GPU-driven: buffer holds an array of *IndirectDrawCommand).
+    Declare   DrawGPUPrimitivesIndirect(*RenderPass, *Buffer, Offset.l, DrawCount.l)
+    Declare   DrawGPUIndexedPrimitivesIndirect(*RenderPass, *Buffer, Offset.l, DrawCount.l)
+
+    ; Compute samplers (texture+sampler binding inside a compute pass).
+    Declare   BindGPUComputeSamplers(*ComputePass, FirstSlot.l, *Bindings.SDL_GPUTextureSamplerBinding, NumBindings.l)
+
+    ; Debug labels (RenderDoc / PIX / Xcode / Vulkan validation see these).
+    Declare   PushGPUDebugGroup(*CommandBuffer, Name.s)
+    Declare   PopGPUDebugGroup(*CommandBuffer)
+    Declare   InsertGPUDebugLabel(*CommandBuffer, Text.s)
     ;}
 
     ;{ Renderer (SDL_render.h - Phase 2: hardware-accelerated 2D)
@@ -3937,6 +3990,31 @@ Module SDL3
     PrototypeC   Proto_DispatchGPUComputeIndirect(*ComputePass, *Buffer, Offset.l)
     PrototypeC   Proto_BindGPUComputeStorageBuffers(*ComputePass, FirstSlot.l, *StorageBuffers, NumBindings.l)
     PrototypeC   Proto_BindGPUComputeStorageTextures(*ComputePass, FirstSlot.l, *StorageTextures, NumBindings.l)
+
+    ; Phase 3E - capability queries + render-pass state setters
+    ; Name can be NULL (no driver pin) so the wrapper passes a raw pointer.
+    PrototypeC.b Proto_GPUSupportsShaderFormats(FormatFlags.l, *Name)
+    PrototypeC.b Proto_GPUSupportsProperties(Props.l)
+    PrototypeC.b Proto_GPUTextureSupportsFormat(*Device, Format.l, Type.l, Usage.l)
+    PrototypeC.b Proto_GPUTextureSupportsSampleCount(*Device, Format.l, SampleCount.l)
+    PrototypeC.l Proto_GPUTextureFormatTexelBlockSize(Format.l)
+    PrototypeC   Proto_SetGPUStencilReference(*RenderPass, Reference.a)
+    ; SDL_FColor is 16 bytes; Win64 ABI passes it by hidden pointer, so we
+    ; declare the C parameter as a pointer here and let the wrapper pass @struct.
+    PrototypeC   Proto_SetGPUBlendConstants(*RenderPass, *BlendConstants)
+
+    ; Phase 3F mop-up
+    PrototypeC   Proto_DownloadFromGPUBuffer(*CopyPass, *Source, *Destination)
+    PrototypeC   Proto_CopyGPUBufferToBuffer(*CopyPass, *Source, *Destination, Size.l, Cycle.b)
+    PrototypeC   Proto_CopyGPUTextureToTexture(*CopyPass, *Source, *Destination, W.l, H.l, D.l, Cycle.b)
+    PrototypeC   Proto_DrawGPUPrimitivesIndirect(*RenderPass, *Buffer, Offset.l, DrawCount.l)
+    PrototypeC   Proto_DrawGPUIndexedPrimitivesIndirect(*RenderPass, *Buffer, Offset.l, DrawCount.l)
+    PrototypeC   Proto_BindGPUComputeSamplers(*ComputePass, FirstSlot.l, *Bindings, NumBindings.l)
+    ; Debug-label name strings are read only during the call, so p-utf8's
+    ; lifetime-bound temp buffer is safe here.
+    PrototypeC   Proto_PushGPUDebugGroup(*CommandBuffer, Name.p-utf8)
+    PrototypeC   Proto_PopGPUDebugGroup(*CommandBuffer)
+    PrototypeC   Proto_InsertGPUDebugLabel(*CommandBuffer, Text.p-utf8)
     ;}
 
     ;{ Function pointers
@@ -4435,6 +4513,24 @@ Module SDL3
     Global pDispatchGPUComputeIndirect.Proto_DispatchGPUComputeIndirect
     Global pBindGPUComputeStorageBuffers.Proto_BindGPUComputeStorageBuffers
     Global pBindGPUComputeStorageTextures.Proto_BindGPUComputeStorageTextures
+
+    Global pGPUSupportsShaderFormats.Proto_GPUSupportsShaderFormats
+    Global pGPUSupportsProperties.Proto_GPUSupportsProperties
+    Global pGPUTextureSupportsFormat.Proto_GPUTextureSupportsFormat
+    Global pGPUTextureSupportsSampleCount.Proto_GPUTextureSupportsSampleCount
+    Global pGPUTextureFormatTexelBlockSize.Proto_GPUTextureFormatTexelBlockSize
+    Global pSetGPUStencilReference.Proto_SetGPUStencilReference
+    Global pSetGPUBlendConstants.Proto_SetGPUBlendConstants
+
+    Global pDownloadFromGPUBuffer.Proto_DownloadFromGPUBuffer
+    Global pCopyGPUBufferToBuffer.Proto_CopyGPUBufferToBuffer
+    Global pCopyGPUTextureToTexture.Proto_CopyGPUTextureToTexture
+    Global pDrawGPUPrimitivesIndirect.Proto_DrawGPUPrimitivesIndirect
+    Global pDrawGPUIndexedPrimitivesIndirect.Proto_DrawGPUIndexedPrimitivesIndirect
+    Global pBindGPUComputeSamplers.Proto_BindGPUComputeSamplers
+    Global pPushGPUDebugGroup.Proto_PushGPUDebugGroup
+    Global pPopGPUDebugGroup.Proto_PopGPUDebugGroup
+    Global pInsertGPUDebugLabel.Proto_InsertGPUDebugLabel
     ;}
 
 
@@ -4944,6 +5040,24 @@ Module SDL3
         pDispatchGPUComputeIndirect             = GetFunction(Library, "SDL_DispatchGPUComputeIndirect")
         pBindGPUComputeStorageBuffers           = GetFunction(Library, "SDL_BindGPUComputeStorageBuffers")
         pBindGPUComputeStorageTextures          = GetFunction(Library, "SDL_BindGPUComputeStorageTextures")
+
+        pGPUSupportsShaderFormats               = GetFunction(Library, "SDL_GPUSupportsShaderFormats")
+        pGPUSupportsProperties                  = GetFunction(Library, "SDL_GPUSupportsProperties")
+        pGPUTextureSupportsFormat               = GetFunction(Library, "SDL_GPUTextureSupportsFormat")
+        pGPUTextureSupportsSampleCount          = GetFunction(Library, "SDL_GPUTextureSupportsSampleCount")
+        pGPUTextureFormatTexelBlockSize         = GetFunction(Library, "SDL_GPUTextureFormatTexelBlockSize")
+        pSetGPUStencilReference                 = GetFunction(Library, "SDL_SetGPUStencilReference")
+        pSetGPUBlendConstants                   = GetFunction(Library, "SDL_SetGPUBlendConstants")
+
+        pDownloadFromGPUBuffer                  = GetFunction(Library, "SDL_DownloadFromGPUBuffer")
+        pCopyGPUBufferToBuffer                  = GetFunction(Library, "SDL_CopyGPUBufferToBuffer")
+        pCopyGPUTextureToTexture                = GetFunction(Library, "SDL_CopyGPUTextureToTexture")
+        pDrawGPUPrimitivesIndirect              = GetFunction(Library, "SDL_DrawGPUPrimitivesIndirect")
+        pDrawGPUIndexedPrimitivesIndirect       = GetFunction(Library, "SDL_DrawGPUIndexedPrimitivesIndirect")
+        pBindGPUComputeSamplers                 = GetFunction(Library, "SDL_BindGPUComputeSamplers")
+        pPushGPUDebugGroup                      = GetFunction(Library, "SDL_PushGPUDebugGroup")
+        pPopGPUDebugGroup                       = GetFunction(Library, "SDL_PopGPUDebugGroup")
+        pInsertGPUDebugLabel                    = GetFunction(Library, "SDL_InsertGPUDebugLabel")
 
         ; Required entry points: bail if the DLL doesn't expose them.
         If Not pGetVersion Or Not pGetError
@@ -7104,6 +7218,83 @@ Module SDL3
 
     Procedure BindGPUComputeStorageTextures(*ComputePass, FirstSlot.l, *StorageTextures, NumBindings.l)
         pBindGPUComputeStorageTextures(*ComputePass, FirstSlot, *StorageTextures, NumBindings)
+    EndProcedure
+
+    ; --- Phase 3E ---
+    Procedure.b GPUSupportsShaderFormats(FormatFlags.l, Name.s)
+        ; Name may be NULL (no driver pin). Empty string -> NULL.
+        If Name = ""
+            ProcedureReturn pGPUSupportsShaderFormats(FormatFlags, 0)
+        EndIf
+        Protected *Buf = AllocateMemory(StringByteLength(Name, #PB_UTF8) + 1)
+        If Not *Buf
+            ProcedureReturn #False
+        EndIf
+        PokeS(*Buf, Name, -1, #PB_UTF8)
+        Protected Result.b = pGPUSupportsShaderFormats(FormatFlags, *Buf)
+        FreeMemory(*Buf)
+        ProcedureReturn Result
+    EndProcedure
+
+    Procedure.b GPUSupportsProperties(Props.l)
+        ProcedureReturn pGPUSupportsProperties(Props)
+    EndProcedure
+
+    Procedure.b GPUTextureSupportsFormat(*Device, Format.l, Type.l, Usage.l)
+        ProcedureReturn pGPUTextureSupportsFormat(*Device, Format, Type, Usage)
+    EndProcedure
+
+    Procedure.b GPUTextureSupportsSampleCount(*Device, Format.l, SampleCount.l)
+        ProcedureReturn pGPUTextureSupportsSampleCount(*Device, Format, SampleCount)
+    EndProcedure
+
+    Procedure.l GPUTextureFormatTexelBlockSize(Format.l)
+        ProcedureReturn pGPUTextureFormatTexelBlockSize(Format)
+    EndProcedure
+
+    Procedure SetGPUStencilReference(*RenderPass, Reference.a)
+        pSetGPUStencilReference(*RenderPass, Reference)
+    EndProcedure
+
+    Procedure SetGPUBlendConstants(*RenderPass, *BlendConstants.SDL_FColor)
+        pSetGPUBlendConstants(*RenderPass, *BlendConstants)
+    EndProcedure
+
+    ; --- Phase 3F mop-up ---
+    Procedure DownloadFromGPUBuffer(*CopyPass, *Source.SDL_GPUBufferRegion, *Destination.SDL_GPUTransferBufferLocation)
+        pDownloadFromGPUBuffer(*CopyPass, *Source, *Destination)
+    EndProcedure
+
+    Procedure CopyGPUBufferToBuffer(*CopyPass, *Source.SDL_GPUBufferLocation, *Destination.SDL_GPUBufferLocation, Size.l, Cycle.b)
+        pCopyGPUBufferToBuffer(*CopyPass, *Source, *Destination, Size, Cycle)
+    EndProcedure
+
+    Procedure CopyGPUTextureToTexture(*CopyPass, *Source.SDL_GPUTextureLocation, *Destination.SDL_GPUTextureLocation, W.l, H.l, D.l, Cycle.b)
+        pCopyGPUTextureToTexture(*CopyPass, *Source, *Destination, W, H, D, Cycle)
+    EndProcedure
+
+    Procedure DrawGPUPrimitivesIndirect(*RenderPass, *Buffer, Offset.l, DrawCount.l)
+        pDrawGPUPrimitivesIndirect(*RenderPass, *Buffer, Offset, DrawCount)
+    EndProcedure
+
+    Procedure DrawGPUIndexedPrimitivesIndirect(*RenderPass, *Buffer, Offset.l, DrawCount.l)
+        pDrawGPUIndexedPrimitivesIndirect(*RenderPass, *Buffer, Offset, DrawCount)
+    EndProcedure
+
+    Procedure BindGPUComputeSamplers(*ComputePass, FirstSlot.l, *Bindings.SDL_GPUTextureSamplerBinding, NumBindings.l)
+        pBindGPUComputeSamplers(*ComputePass, FirstSlot, *Bindings, NumBindings)
+    EndProcedure
+
+    Procedure PushGPUDebugGroup(*CommandBuffer, Name.s)
+        pPushGPUDebugGroup(*CommandBuffer, Name)
+    EndProcedure
+
+    Procedure PopGPUDebugGroup(*CommandBuffer)
+        pPopGPUDebugGroup(*CommandBuffer)
+    EndProcedure
+
+    Procedure InsertGPUDebugLabel(*CommandBuffer, Text.s)
+        pInsertGPUDebugLabel(*CommandBuffer, Text)
     EndProcedure
     ;}
 EndModule
