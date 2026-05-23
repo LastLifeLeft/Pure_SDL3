@@ -31,6 +31,12 @@
 ;     - Touch           SDL_touch.h
 ;     - Pen             SDL_pen.h    (constants + GetPenDeviceType; events already in Phase B)
 ;     - Sensor          SDL_sensor.h
+;     - Video (P1)      SDL_video.h    (Phase 1: window mgmt + display info + surface paint)
+;     - Renderer (P2)   SDL_render.h   (Phase 2: hardware-accelerated 2D + textures)
+;     - GPU (P3A)       SDL_gpu.h      (Phase 3A: device + swapchain + render pass clear)
+;     - GPU (P3B)       SDL_gpu.h      (Phase 3B: shaders + pipeline + buffers + draw)
+;     - GPU (P3D)       SDL_gpu.h      (Phase 3D: uniforms + compute pipelines)
+;     - GPU (P3C)       SDL_gpu.h      (Phase 3C: textures + samplers + indexed draw)
 ; ===========================================================================
 
 DeclareModule SDL3
@@ -144,6 +150,778 @@ DeclareModule SDL3
     #SDL_PROP_JOYSTICK_CAP_PLAYER_LED_BOOLEAN     = "SDL.joystick.cap.player_led"
     #SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN         = "SDL.joystick.cap.rumble"
     #SDL_PROP_JOYSTICK_CAP_TRIGGER_RUMBLE_BOOLEAN = "SDL.joystick.cap.trigger_rumble"
+    ;}
+
+    ;{ FColor (SDL_pixels.h - normalized-float RGBA, used by GPU clear color)
+    Structure SDL_FColor Align #PB_Structure_AlignC
+        r.f
+        g.f
+        b.f
+        a.f
+    EndStructure
+    ;}
+
+    ;{ GPU shader format flags (SDL_gpu.h - SDL_GPUShaderFormat bitfield, passed to CreateGPUDevice)
+    #SDL_GPU_SHADERFORMAT_INVALID = 0
+    #SDL_GPU_SHADERFORMAT_PRIVATE = $00000001
+    #SDL_GPU_SHADERFORMAT_SPIRV   = $00000002   ; SPIR-V for Vulkan
+    #SDL_GPU_SHADERFORMAT_DXBC    = $00000004   ; DXBC SM5_1 for D3D12
+    #SDL_GPU_SHADERFORMAT_DXIL    = $00000008   ; DXIL SM6_0 for D3D12
+    #SDL_GPU_SHADERFORMAT_MSL     = $00000010   ; MSL for Metal
+    ; Convenience: "tell SDL we can provide any format" - lets it pick the best driver
+    #SDL_GPU_SHADERFORMAT_ANY     = $0000001F
+    ;}
+
+    ;{ GPU load/store ops (SDL_gpu.h - controlling render-pass attachment behavior)
+    #SDL_GPU_LOADOP_LOAD       = 0   ; preserve previous contents
+    #SDL_GPU_LOADOP_CLEAR      = 1   ; clear to a specified color/value
+    #SDL_GPU_LOADOP_DONT_CARE  = 2   ; contents undefined at pass start
+
+    #SDL_GPU_STOREOP_STORE              = 0   ; write results to memory
+    #SDL_GPU_STOREOP_DONT_CARE          = 1   ; discard results
+    #SDL_GPU_STOREOP_RESOLVE            = 2   ; resolve multisample, discard MS texture
+    #SDL_GPU_STOREOP_RESOLVE_AND_STORE  = 3
+    ;}
+
+    ;{ GPU present + swapchain composition (SDL_gpu.h)
+    #SDL_GPU_PRESENTMODE_VSYNC     = 0
+    #SDL_GPU_PRESENTMODE_IMMEDIATE = 1
+    #SDL_GPU_PRESENTMODE_MAILBOX   = 2
+
+    #SDL_GPU_SWAPCHAINCOMPOSITION_SDR                 = 0
+    #SDL_GPU_SWAPCHAINCOMPOSITION_SDR_LINEAR          = 1
+    #SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR = 2
+    #SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084        = 3
+    ;}
+
+    ;{ GPU enums - Phase 3B (SDL_gpu.h)
+    #SDL_GPU_SHADERSTAGE_VERTEX   = 0
+    #SDL_GPU_SHADERSTAGE_FRAGMENT = 1
+
+    #SDL_GPU_PRIMITIVETYPE_TRIANGLELIST  = 0
+    #SDL_GPU_PRIMITIVETYPE_TRIANGLESTRIP = 1
+    #SDL_GPU_PRIMITIVETYPE_LINELIST      = 2
+    #SDL_GPU_PRIMITIVETYPE_LINESTRIP     = 3
+    #SDL_GPU_PRIMITIVETYPE_POINTLIST     = 4
+
+    #SDL_GPU_FILLMODE_FILL = 0
+    #SDL_GPU_FILLMODE_LINE = 1
+
+    #SDL_GPU_CULLMODE_NONE  = 0
+    #SDL_GPU_CULLMODE_FRONT = 1
+    #SDL_GPU_CULLMODE_BACK  = 2
+
+    #SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE = 0
+    #SDL_GPU_FRONTFACE_CLOCKWISE         = 1
+
+    #SDL_GPU_BLENDFACTOR_INVALID                   = 0
+    #SDL_GPU_BLENDFACTOR_ZERO                      = 1
+    #SDL_GPU_BLENDFACTOR_ONE                       = 2
+    #SDL_GPU_BLENDFACTOR_SRC_COLOR                 = 3
+    #SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_COLOR       = 4
+    #SDL_GPU_BLENDFACTOR_DST_COLOR                 = 5
+    #SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_COLOR       = 6
+    #SDL_GPU_BLENDFACTOR_SRC_ALPHA                 = 7
+    #SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA       = 8
+    #SDL_GPU_BLENDFACTOR_DST_ALPHA                 = 9
+    #SDL_GPU_BLENDFACTOR_ONE_MINUS_DST_ALPHA       = 10
+    #SDL_GPU_BLENDFACTOR_CONSTANT_COLOR            = 11
+    #SDL_GPU_BLENDFACTOR_ONE_MINUS_CONSTANT_COLOR  = 12
+    #SDL_GPU_BLENDFACTOR_SRC_ALPHA_SATURATE        = 13
+
+    #SDL_GPU_BLENDOP_INVALID          = 0
+    #SDL_GPU_BLENDOP_ADD              = 1
+    #SDL_GPU_BLENDOP_SUBTRACT         = 2
+    #SDL_GPU_BLENDOP_REVERSE_SUBTRACT = 3
+    #SDL_GPU_BLENDOP_MIN              = 4
+    #SDL_GPU_BLENDOP_MAX              = 5
+
+    ; SDL_GPUColorComponentFlags - Uint8 bitfield
+    #SDL_GPU_COLORCOMPONENT_R = $01
+    #SDL_GPU_COLORCOMPONENT_G = $02
+    #SDL_GPU_COLORCOMPONENT_B = $04
+    #SDL_GPU_COLORCOMPONENT_A = $08
+
+    #SDL_GPU_VERTEXELEMENTFORMAT_INVALID      = 0
+    #SDL_GPU_VERTEXELEMENTFORMAT_INT          = 1
+    #SDL_GPU_VERTEXELEMENTFORMAT_INT2         = 2
+    #SDL_GPU_VERTEXELEMENTFORMAT_INT3         = 3
+    #SDL_GPU_VERTEXELEMENTFORMAT_INT4         = 4
+    #SDL_GPU_VERTEXELEMENTFORMAT_UINT         = 5
+    #SDL_GPU_VERTEXELEMENTFORMAT_UINT2        = 6
+    #SDL_GPU_VERTEXELEMENTFORMAT_UINT3        = 7
+    #SDL_GPU_VERTEXELEMENTFORMAT_UINT4        = 8
+    #SDL_GPU_VERTEXELEMENTFORMAT_FLOAT        = 9
+    #SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2       = 10
+    #SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3       = 11
+    #SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4       = 12
+    #SDL_GPU_VERTEXELEMENTFORMAT_BYTE2        = 13
+    #SDL_GPU_VERTEXELEMENTFORMAT_BYTE4        = 14
+    #SDL_GPU_VERTEXELEMENTFORMAT_UBYTE2       = 15
+    #SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4       = 16
+    #SDL_GPU_VERTEXELEMENTFORMAT_BYTE2_NORM   = 17
+    #SDL_GPU_VERTEXELEMENTFORMAT_BYTE4_NORM   = 18
+    #SDL_GPU_VERTEXELEMENTFORMAT_UBYTE2_NORM  = 19
+    #SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM  = 20
+    #SDL_GPU_VERTEXELEMENTFORMAT_SHORT2       = 21
+    #SDL_GPU_VERTEXELEMENTFORMAT_SHORT4       = 22
+    #SDL_GPU_VERTEXELEMENTFORMAT_USHORT2      = 23
+    #SDL_GPU_VERTEXELEMENTFORMAT_USHORT4      = 24
+    #SDL_GPU_VERTEXELEMENTFORMAT_SHORT2_NORM  = 25
+    #SDL_GPU_VERTEXELEMENTFORMAT_SHORT4_NORM  = 26
+    #SDL_GPU_VERTEXELEMENTFORMAT_USHORT2_NORM = 27
+    #SDL_GPU_VERTEXELEMENTFORMAT_USHORT4_NORM = 28
+    #SDL_GPU_VERTEXELEMENTFORMAT_HALF2        = 29
+    #SDL_GPU_VERTEXELEMENTFORMAT_HALF4        = 30
+
+    #SDL_GPU_VERTEXINPUTRATE_VERTEX   = 0
+    #SDL_GPU_VERTEXINPUTRATE_INSTANCE = 1
+
+    ; SDL_GPUBufferUsageFlags - Uint32 bitfield
+    #SDL_GPU_BUFFERUSAGE_VERTEX                 = $01
+    #SDL_GPU_BUFFERUSAGE_INDEX                  = $02
+    #SDL_GPU_BUFFERUSAGE_INDIRECT               = $04
+    #SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ  = $08
+    #SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ   = $10
+    #SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE  = $20
+
+    #SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD   = 0
+    #SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD = 1
+
+    #SDL_GPU_SAMPLECOUNT_1 = 0
+    #SDL_GPU_SAMPLECOUNT_2 = 1
+    #SDL_GPU_SAMPLECOUNT_4 = 2
+    #SDL_GPU_SAMPLECOUNT_8 = 3
+
+    #SDL_GPU_COMPAREOP_INVALID          = 0
+    #SDL_GPU_COMPAREOP_NEVER            = 1
+    #SDL_GPU_COMPAREOP_LESS             = 2
+    #SDL_GPU_COMPAREOP_EQUAL            = 3
+    #SDL_GPU_COMPAREOP_LESS_OR_EQUAL    = 4
+    #SDL_GPU_COMPAREOP_GREATER          = 5
+    #SDL_GPU_COMPAREOP_NOT_EQUAL        = 6
+    #SDL_GPU_COMPAREOP_GREATER_OR_EQUAL = 7
+    #SDL_GPU_COMPAREOP_ALWAYS           = 8
+
+    #SDL_GPU_STENCILOP_INVALID              = 0
+    #SDL_GPU_STENCILOP_KEEP                 = 1
+    #SDL_GPU_STENCILOP_ZERO                 = 2
+    #SDL_GPU_STENCILOP_REPLACE              = 3
+    #SDL_GPU_STENCILOP_INCREMENT_AND_CLAMP  = 4
+    #SDL_GPU_STENCILOP_DECREMENT_AND_CLAMP  = 5
+    #SDL_GPU_STENCILOP_INVERT               = 6
+    #SDL_GPU_STENCILOP_INCREMENT_AND_WRAP   = 7
+    #SDL_GPU_STENCILOP_DECREMENT_AND_WRAP   = 8
+
+    ; SDL_GPUTextureFormat - complete enum (105 entries) from SDL_gpu.h.
+    #SDL_GPU_TEXTUREFORMAT_INVALID                = 0
+    ; Unsigned normalized float color formats
+    #SDL_GPU_TEXTUREFORMAT_A8_UNORM               = 1
+    #SDL_GPU_TEXTUREFORMAT_R8_UNORM               = 2
+    #SDL_GPU_TEXTUREFORMAT_R8G8_UNORM             = 3
+    #SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM         = 4
+    #SDL_GPU_TEXTUREFORMAT_R16_UNORM              = 5
+    #SDL_GPU_TEXTUREFORMAT_R16G16_UNORM           = 6
+    #SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM     = 7
+    #SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM      = 8
+    #SDL_GPU_TEXTUREFORMAT_B5G6R5_UNORM           = 9
+    #SDL_GPU_TEXTUREFORMAT_B5G5R5A1_UNORM         = 10
+    #SDL_GPU_TEXTUREFORMAT_B4G4R4A4_UNORM         = 11
+    #SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM         = 12
+    ; Compressed unsigned normalized float color formats
+    #SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM         = 13
+    #SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM         = 14
+    #SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM         = 15
+    #SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM            = 16
+    #SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM           = 17
+    #SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM         = 18
+    ; Compressed signed float color formats
+    #SDL_GPU_TEXTUREFORMAT_BC6H_RGB_FLOAT         = 19
+    #SDL_GPU_TEXTUREFORMAT_BC6H_RGB_UFLOAT        = 20
+    ; Signed normalized float color formats
+    #SDL_GPU_TEXTUREFORMAT_R8_SNORM               = 21
+    #SDL_GPU_TEXTUREFORMAT_R8G8_SNORM             = 22
+    #SDL_GPU_TEXTUREFORMAT_R8G8B8A8_SNORM         = 23
+    #SDL_GPU_TEXTUREFORMAT_R16_SNORM              = 24
+    #SDL_GPU_TEXTUREFORMAT_R16G16_SNORM           = 25
+    #SDL_GPU_TEXTUREFORMAT_R16G16B16A16_SNORM     = 26
+    ; Signed float color formats
+    #SDL_GPU_TEXTUREFORMAT_R16_FLOAT              = 27
+    #SDL_GPU_TEXTUREFORMAT_R16G16_FLOAT           = 28
+    #SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT     = 29
+    #SDL_GPU_TEXTUREFORMAT_R32_FLOAT              = 30
+    #SDL_GPU_TEXTUREFORMAT_R32G32_FLOAT           = 31
+    #SDL_GPU_TEXTUREFORMAT_R32G32B32A32_FLOAT     = 32
+    ; Unsigned float color formats
+    #SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT       = 33
+    ; Unsigned integer color formats
+    #SDL_GPU_TEXTUREFORMAT_R8_UINT                = 34
+    #SDL_GPU_TEXTUREFORMAT_R8G8_UINT              = 35
+    #SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT          = 36
+    #SDL_GPU_TEXTUREFORMAT_R16_UINT               = 37
+    #SDL_GPU_TEXTUREFORMAT_R16G16_UINT            = 38
+    #SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UINT      = 39
+    #SDL_GPU_TEXTUREFORMAT_R32_UINT               = 40
+    #SDL_GPU_TEXTUREFORMAT_R32G32_UINT            = 41
+    #SDL_GPU_TEXTUREFORMAT_R32G32B32A32_UINT      = 42
+    ; Signed integer color formats
+    #SDL_GPU_TEXTUREFORMAT_R8_INT                 = 43
+    #SDL_GPU_TEXTUREFORMAT_R8G8_INT               = 44
+    #SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT           = 45
+    #SDL_GPU_TEXTUREFORMAT_R16_INT                = 46
+    #SDL_GPU_TEXTUREFORMAT_R16G16_INT             = 47
+    #SDL_GPU_TEXTUREFORMAT_R16G16B16A16_INT       = 48
+    #SDL_GPU_TEXTUREFORMAT_R32_INT                = 49
+    #SDL_GPU_TEXTUREFORMAT_R32G32_INT             = 50
+    #SDL_GPU_TEXTUREFORMAT_R32G32B32A32_INT       = 51
+    ; SRGB unsigned normalized color formats
+    #SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB    = 52
+    #SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB    = 53
+    ; Compressed SRGB unsigned normalized color formats
+    #SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM_SRGB    = 54
+    #SDL_GPU_TEXTUREFORMAT_BC2_RGBA_UNORM_SRGB    = 55
+    #SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM_SRGB    = 56
+    #SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB    = 57
+    ; Depth formats
+    #SDL_GPU_TEXTUREFORMAT_D16_UNORM              = 58
+    #SDL_GPU_TEXTUREFORMAT_D24_UNORM              = 59
+    #SDL_GPU_TEXTUREFORMAT_D32_FLOAT              = 60
+    #SDL_GPU_TEXTUREFORMAT_D24_UNORM_S8_UINT      = 61
+    #SDL_GPU_TEXTUREFORMAT_D32_FLOAT_S8_UINT      = 62
+    ; Compressed ASTC normalized float color formats
+    #SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM         = 63
+    #SDL_GPU_TEXTUREFORMAT_ASTC_5x4_UNORM         = 64
+    #SDL_GPU_TEXTUREFORMAT_ASTC_5x5_UNORM         = 65
+    #SDL_GPU_TEXTUREFORMAT_ASTC_6x5_UNORM         = 66
+    #SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM         = 67
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x5_UNORM         = 68
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x6_UNORM         = 69
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x8_UNORM         = 70
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x5_UNORM        = 71
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x6_UNORM        = 72
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x8_UNORM        = 73
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x10_UNORM       = 74
+    #SDL_GPU_TEXTUREFORMAT_ASTC_12x10_UNORM       = 75
+    #SDL_GPU_TEXTUREFORMAT_ASTC_12x12_UNORM       = 76
+    ; Compressed SRGB ASTC normalized float color formats
+    #SDL_GPU_TEXTUREFORMAT_ASTC_4x4_UNORM_SRGB    = 77
+    #SDL_GPU_TEXTUREFORMAT_ASTC_5x4_UNORM_SRGB    = 78
+    #SDL_GPU_TEXTUREFORMAT_ASTC_5x5_UNORM_SRGB    = 79
+    #SDL_GPU_TEXTUREFORMAT_ASTC_6x5_UNORM_SRGB    = 80
+    #SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM_SRGB    = 81
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x5_UNORM_SRGB    = 82
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x6_UNORM_SRGB    = 83
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x8_UNORM_SRGB    = 84
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x5_UNORM_SRGB   = 85
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x6_UNORM_SRGB   = 86
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x8_UNORM_SRGB   = 87
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x10_UNORM_SRGB  = 88
+    #SDL_GPU_TEXTUREFORMAT_ASTC_12x10_UNORM_SRGB  = 89
+    #SDL_GPU_TEXTUREFORMAT_ASTC_12x12_UNORM_SRGB  = 90
+    ; Compressed ASTC signed float color formats
+    #SDL_GPU_TEXTUREFORMAT_ASTC_4x4_FLOAT         = 91
+    #SDL_GPU_TEXTUREFORMAT_ASTC_5x4_FLOAT         = 92
+    #SDL_GPU_TEXTUREFORMAT_ASTC_5x5_FLOAT         = 93
+    #SDL_GPU_TEXTUREFORMAT_ASTC_6x5_FLOAT         = 94
+    #SDL_GPU_TEXTUREFORMAT_ASTC_6x6_FLOAT         = 95
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x5_FLOAT         = 96
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x6_FLOAT         = 97
+    #SDL_GPU_TEXTUREFORMAT_ASTC_8x8_FLOAT         = 98
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x5_FLOAT        = 99
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x6_FLOAT        = 100
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x8_FLOAT        = 101
+    #SDL_GPU_TEXTUREFORMAT_ASTC_10x10_FLOAT       = 102
+    #SDL_GPU_TEXTUREFORMAT_ASTC_12x10_FLOAT       = 103
+    #SDL_GPU_TEXTUREFORMAT_ASTC_12x12_FLOAT       = 104
+    ;}
+
+    ;{ GPU render pass / viewport structs (SDL_gpu.h)
+    ; The opaque types SDL_GPUDevice, SDL_GPUCommandBuffer, SDL_GPUTexture, SDL_GPUFence,
+    ; SDL_GPURenderPass are handled as raw pointers - no struct needed in PB.
+
+    Structure SDL_GPUColorTargetInfo Align #PB_Structure_AlignC
+        *texture                  ; SDL_GPUTexture *
+        mip_level.l               ; Uint32
+        layer_or_depth_plane.l    ; Uint32
+        clear_color.SDL_FColor    ; 16 bytes
+        load_op.l                 ; SDL_GPULoadOp
+        store_op.l                ; SDL_GPUStoreOp
+        *resolve_texture          ; SDL_GPUTexture *
+        resolve_mip_level.l
+        resolve_layer.l
+        cycle.b
+        cycle_resolve_texture.b
+        padding1.b
+        padding2.b
+    EndStructure
+
+    Structure SDL_GPUDepthStencilTargetInfo Align #PB_Structure_AlignC
+        *texture                  ; SDL_GPUTexture *
+        clear_depth.f
+        load_op.l
+        store_op.l
+        stencil_load_op.l
+        stencil_store_op.l
+        cycle.b
+        clear_stencil.b
+        mip_level.b
+        layer.b
+    EndStructure
+
+    Structure SDL_GPUViewport Align #PB_Structure_AlignC
+        x.f
+        y.f
+        w.f
+        h.f
+        min_depth.f
+        max_depth.f
+    EndStructure
+    ;}
+
+    ;{ GPU Phase 3B structs - leaves first, aggregates last
+    Structure SDL_GPUShaderCreateInfo Align #PB_Structure_AlignC
+        code_size.i        ; size_t
+        *code              ; const Uint8 *
+        *entrypoint        ; const char * (UTF-8 cstr; lifetime must outlive the call)
+        format.l           ; SDL_GPUShaderFormat
+        stage.l            ; SDL_GPUShaderStage
+        num_samplers.l
+        num_storage_textures.l
+        num_storage_buffers.l
+        num_uniform_buffers.l
+        props.l            ; SDL_PropertiesID
+    EndStructure
+
+    Structure SDL_GPUVertexBufferDescription Align #PB_Structure_AlignC
+        slot.l
+        pitch.l
+        input_rate.l       ; SDL_GPUVertexInputRate
+        instance_step_rate.l
+    EndStructure
+
+    Structure SDL_GPUVertexAttribute Align #PB_Structure_AlignC
+        location.l
+        buffer_slot.l
+        format.l           ; SDL_GPUVertexElementFormat
+        offset.l
+    EndStructure
+
+    Structure SDL_GPUVertexInputState Align #PB_Structure_AlignC
+        *vertex_buffer_descriptions     ; const SDL_GPUVertexBufferDescription *
+        num_vertex_buffers.l
+        *vertex_attributes              ; const SDL_GPUVertexAttribute *
+        num_vertex_attributes.l
+    EndStructure
+
+    Structure SDL_GPURasterizerState Align #PB_Structure_AlignC
+        fill_mode.l            ; SDL_GPUFillMode
+        cull_mode.l            ; SDL_GPUCullMode
+        front_face.l           ; SDL_GPUFrontFace
+        depth_bias_constant_factor.f
+        depth_bias_clamp.f
+        depth_bias_slope_factor.f
+        enable_depth_bias.b
+        enable_depth_clip.b
+        padding1.b
+        padding2.b
+    EndStructure
+
+    Structure SDL_GPUMultisampleState Align #PB_Structure_AlignC
+        sample_count.l         ; SDL_GPUSampleCount
+        sample_mask.l          ; reserved (must be 0)
+        enable_mask.b          ; reserved (must be false)
+        enable_alpha_to_coverage.b
+        padding2.b
+        padding3.b
+    EndStructure
+
+    Structure SDL_GPUStencilOpState Align #PB_Structure_AlignC
+        fail_op.l              ; SDL_GPUStencilOp
+        pass_op.l
+        depth_fail_op.l
+        compare_op.l           ; SDL_GPUCompareOp
+    EndStructure
+
+    Structure SDL_GPUDepthStencilState Align #PB_Structure_AlignC
+        compare_op.l                              ; SDL_GPUCompareOp
+        back_stencil_state.SDL_GPUStencilOpState  ; 16 bytes
+        front_stencil_state.SDL_GPUStencilOpState ; 16 bytes
+        compare_mask.b
+        write_mask.b
+        enable_depth_test.b
+        enable_depth_write.b
+        enable_stencil_test.b
+        padding1.b
+        padding2.b
+        padding3.b
+    EndStructure
+
+    Structure SDL_GPUColorTargetBlendState Align #PB_Structure_AlignC
+        src_color_blendfactor.l
+        dst_color_blendfactor.l
+        color_blend_op.l
+        src_alpha_blendfactor.l
+        dst_alpha_blendfactor.l
+        alpha_blend_op.l
+        color_write_mask.b      ; SDL_GPUColorComponentFlags (Uint8 bitfield)
+        enable_blend.b
+        enable_color_write_mask.b
+        padding1.b
+        padding2.b              ; C struct has BOTH padding1 and padding2 (5 byte fields)
+    EndStructure
+
+    Structure SDL_GPUColorTargetDescription Align #PB_Structure_AlignC
+        format.l                                   ; SDL_GPUTextureFormat
+        blend_state.SDL_GPUColorTargetBlendState   ; embedded by value
+    EndStructure
+
+    Structure SDL_GPUGraphicsPipelineTargetInfo Align #PB_Structure_AlignC
+        *color_target_descriptions     ; const SDL_GPUColorTargetDescription *
+        num_color_targets.l
+        depth_stencil_format.l         ; SDL_GPUTextureFormat (ignored if has_depth_stencil_target = false)
+        has_depth_stencil_target.b
+        padding1.b
+        padding2.b
+        padding3.b
+    EndStructure
+
+    Structure SDL_GPUGraphicsPipelineCreateInfo Align #PB_Structure_AlignC
+        *vertex_shader                                ; SDL_GPUShader *
+        *fragment_shader                              ; SDL_GPUShader *
+        vertex_input_state.SDL_GPUVertexInputState    ; 32 bytes
+        primitive_type.l                              ; SDL_GPUPrimitiveType
+        rasterizer_state.SDL_GPURasterizerState
+        multisample_state.SDL_GPUMultisampleState
+        depth_stencil_state.SDL_GPUDepthStencilState
+        target_info.SDL_GPUGraphicsPipelineTargetInfo
+        props.l                                       ; SDL_PropertiesID
+    EndStructure
+
+    Structure SDL_GPUBufferCreateInfo Align #PB_Structure_AlignC
+        usage.l            ; SDL_GPUBufferUsageFlags (Uint32 bitfield)
+        size.l             ; Uint32
+        props.l            ; SDL_PropertiesID
+    EndStructure
+
+    Structure SDL_GPUTransferBufferCreateInfo Align #PB_Structure_AlignC
+        usage.l            ; SDL_GPUTransferBufferUsage
+        size.l
+        props.l
+    EndStructure
+
+    Structure SDL_GPUBufferBinding Align #PB_Structure_AlignC
+        *buffer            ; SDL_GPUBuffer *
+        offset.l
+    EndStructure
+
+    Structure SDL_GPUBufferLocation Align #PB_Structure_AlignC
+        *buffer
+        offset.l
+    EndStructure
+
+    Structure SDL_GPUTransferBufferLocation Align #PB_Structure_AlignC
+        *transfer_buffer
+        offset.l
+    EndStructure
+
+    Structure SDL_GPUBufferRegion Align #PB_Structure_AlignC
+        *buffer
+        offset.l
+        size.l
+    EndStructure
+    ;}
+
+    ;{ GPU Phase 3C enums (SDL_gpu.h - textures, samplers, indexed draw)
+    #SDL_GPU_TEXTURETYPE_2D         = 0
+    #SDL_GPU_TEXTURETYPE_2D_ARRAY   = 1
+    #SDL_GPU_TEXTURETYPE_3D         = 2
+    #SDL_GPU_TEXTURETYPE_CUBE       = 3
+    #SDL_GPU_TEXTURETYPE_CUBE_ARRAY = 4
+
+    ; SDL_GPUTextureUsageFlags - Uint32 bitfield
+    #SDL_GPU_TEXTUREUSAGE_SAMPLER                                = $01
+    #SDL_GPU_TEXTUREUSAGE_COLOR_TARGET                           = $02
+    #SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET                   = $04
+    #SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ                  = $08
+    #SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ                   = $10
+    #SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE                  = $20
+
+    #SDL_GPU_SAMPLERADDRESSMODE_REPEAT          = 0
+    #SDL_GPU_SAMPLERADDRESSMODE_MIRRORED_REPEAT = 1
+    #SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE   = 2
+
+    #SDL_GPU_FILTER_NEAREST = 0
+    #SDL_GPU_FILTER_LINEAR  = 1
+
+    #SDL_GPU_SAMPLERMIPMAPMODE_NEAREST = 0
+    #SDL_GPU_SAMPLERMIPMAPMODE_LINEAR  = 1
+
+    #SDL_GPU_CUBEMAPFACE_POSITIVEX = 0
+    #SDL_GPU_CUBEMAPFACE_NEGATIVEX = 1
+    #SDL_GPU_CUBEMAPFACE_POSITIVEY = 2
+    #SDL_GPU_CUBEMAPFACE_NEGATIVEY = 3
+    #SDL_GPU_CUBEMAPFACE_POSITIVEZ = 4
+    #SDL_GPU_CUBEMAPFACE_NEGATIVEZ = 5
+
+    #SDL_GPU_INDEXELEMENTSIZE_16BIT = 0
+    #SDL_GPU_INDEXELEMENTSIZE_32BIT = 1
+    ;}
+
+    ;{ GPU Phase 3C structs (SDL_gpu.h)
+    Structure SDL_GPUTextureCreateInfo Align #PB_Structure_AlignC
+        type.l                ; SDL_GPUTextureType
+        format.l              ; SDL_GPUTextureFormat
+        usage.l               ; SDL_GPUTextureUsageFlags
+        width.l
+        height.l
+        layer_count_or_depth.l
+        num_levels.l          ; mip levels
+        sample_count.l        ; SDL_GPUSampleCount (only matters for render targets)
+        props.l
+    EndStructure
+
+    Structure SDL_GPUSamplerCreateInfo Align #PB_Structure_AlignC
+        min_filter.l          ; SDL_GPUFilter
+        mag_filter.l          ; SDL_GPUFilter
+        mipmap_mode.l         ; SDL_GPUSamplerMipmapMode
+        address_mode_u.l      ; SDL_GPUSamplerAddressMode
+        address_mode_v.l
+        address_mode_w.l
+        mip_lod_bias.f
+        max_anisotropy.f
+        compare_op.l          ; SDL_GPUCompareOp (used if enable_compare)
+        min_lod.f
+        max_lod.f
+        enable_anisotropy.b
+        enable_compare.b
+        padding1.b
+        padding2.b
+        props.l
+    EndStructure
+
+    Structure SDL_GPUTextureTransferInfo Align #PB_Structure_AlignC
+        *transfer_buffer
+        offset.l
+        pixels_per_row.l      ; tight = width
+        rows_per_layer.l      ; tight = height
+    EndStructure
+
+    Structure SDL_GPUTextureRegion Align #PB_Structure_AlignC
+        *texture
+        mip_level.l
+        layer.l
+        x.l : y.l : z.l
+        w.l : h.l : d.l
+    EndStructure
+
+    Structure SDL_GPUTextureLocation Align #PB_Structure_AlignC
+        *texture
+        mip_level.l
+        layer.l
+        x.l : y.l : z.l
+    EndStructure
+
+    Structure SDL_GPUTextureSamplerBinding Align #PB_Structure_AlignC
+        *texture
+        *sampler
+    EndStructure
+
+    Structure SDL_GPUBlitRegion Align #PB_Structure_AlignC
+        *texture
+        mip_level.l
+        layer_or_depth_plane.l
+        x.l : y.l
+        w.l : h.l
+    EndStructure
+
+    Structure SDL_GPUBlitInfo Align #PB_Structure_AlignC
+        source.SDL_GPUBlitRegion        ; 32 bytes
+        destination.SDL_GPUBlitRegion   ; 32 bytes
+        load_op.l                       ; SDL_GPULoadOp
+        clear_color.SDL_FColor          ; 16 bytes
+        flip_mode.l                     ; SDL_FlipMode
+        filter.l                        ; SDL_GPUFilter
+        cycle.b
+        padding1.b
+        padding2.b
+        padding3.b
+    EndStructure
+    ;}
+
+    ;{ GPU Phase 3D structs (SDL_gpu.h - compute pipelines)
+    Structure SDL_GPUComputePipelineCreateInfo Align #PB_Structure_AlignC
+        code_size.i                       ; size_t
+        *code                             ; const Uint8 *
+        *entrypoint                       ; const char *
+        format.l                          ; SDL_GPUShaderFormat
+        num_samplers.l
+        num_readonly_storage_textures.l
+        num_readonly_storage_buffers.l
+        num_readwrite_storage_textures.l
+        num_readwrite_storage_buffers.l
+        num_uniform_buffers.l
+        threadcount_x.l                   ; must match [numthreads(x,y,z)] in the shader
+        threadcount_y.l
+        threadcount_z.l
+        props.l                           ; SDL_PropertiesID
+    EndStructure
+
+    Structure SDL_GPUStorageBufferReadWriteBinding Align #PB_Structure_AlignC
+        *buffer                           ; SDL_GPUBuffer *  (needs COMPUTE_STORAGE_WRITE usage)
+        cycle.b
+        padding1.b
+        padding2.b
+        padding3.b
+    EndStructure
+
+    Structure SDL_GPUStorageTextureReadWriteBinding Align #PB_Structure_AlignC
+        *texture                          ; SDL_GPUTexture *  (Phase 3C)
+        mip_level.l
+        layer.l
+        cycle.b
+        padding1.b
+        padding2.b
+        padding3.b
+    EndStructure
+    ;}
+
+    ;{ FPoint + FRect (SDL_rect.h - float versions used by the Renderer)
+    Structure SDL_FPoint Align #PB_Structure_AlignC
+        x.f
+        y.f
+    EndStructure
+
+    Structure SDL_FRect Align #PB_Structure_AlignC
+        x.f
+        y.f
+        w.f
+        h.f
+    EndStructure
+    ;}
+
+    ;{ BlendMode (SDL_blendmode.h - SDL_BlendMode, Uint32 bitfield)
+    #SDL_BLENDMODE_NONE                = $00000000
+    #SDL_BLENDMODE_BLEND               = $00000001
+    #SDL_BLENDMODE_BLEND_PREMULTIPLIED = $00000010
+    #SDL_BLENDMODE_ADD                 = $00000002
+    #SDL_BLENDMODE_ADD_PREMULTIPLIED   = $00000020
+    #SDL_BLENDMODE_MOD                 = $00000004
+    #SDL_BLENDMODE_MUL                 = $00000008
+    #SDL_BLENDMODE_INVALID             = $7FFFFFFF
+    ;}
+
+    ;{ ScaleMode (SDL_surface.h - SDL_ScaleMode enum)
+    #SDL_SCALEMODE_INVALID  = -1
+    #SDL_SCALEMODE_NEAREST  = 0
+    #SDL_SCALEMODE_LINEAR   = 1
+    #SDL_SCALEMODE_PIXELART = 2
+    ;}
+
+    ;{ FlipMode (SDL_surface.h - SDL_FlipMode enum)
+    #SDL_FLIP_NONE                  = 0
+    #SDL_FLIP_HORIZONTAL            = 1
+    #SDL_FLIP_VERTICAL              = 2
+    #SDL_FLIP_HORIZONTAL_AND_VERTICAL = 3
+    ;}
+
+    ;{ Texture access + address mode (SDL_render.h)
+    #SDL_TEXTUREACCESS_STATIC    = 0
+    #SDL_TEXTUREACCESS_STREAMING = 1
+    #SDL_TEXTUREACCESS_TARGET    = 2
+
+    #SDL_TEXTURE_ADDRESS_INVALID = -1
+    #SDL_TEXTURE_ADDRESS_AUTO    = 0
+    #SDL_TEXTURE_ADDRESS_CLAMP   = 1
+    #SDL_TEXTURE_ADDRESS_WRAP    = 2
+    ;}
+
+    ;{ Logical presentation (SDL_render.h - SDL_RendererLogicalPresentation enum)
+    #SDL_LOGICAL_PRESENTATION_DISABLED      = 0
+    #SDL_LOGICAL_PRESENTATION_STRETCH       = 1
+    #SDL_LOGICAL_PRESENTATION_LETTERBOX     = 2
+    #SDL_LOGICAL_PRESENTATION_OVERSCAN      = 3
+    #SDL_LOGICAL_PRESENTATION_INTEGER_SCALE = 4
+    ;}
+
+    ;{ Renderer convenience constants (SDL_render.h)
+    #SDL_RENDERER_VSYNC_DISABLED = 0    ; pass to SetRenderVSync
+    #SDL_RENDERER_VSYNC_ADAPTIVE = -1   ; adaptive vsync (driver-dependent)
+    #SDL_SOFTWARE_RENDERER       = "software"   ; renderer name for forced-software path
+    ;}
+
+    ;{ Common pixel formats (SDL_pixels.h - subset for now, full Pixels slice TBD)
+    #SDL_PIXELFORMAT_UNKNOWN      = 0
+    #SDL_PIXELFORMAT_INDEX8       = $13000801
+    #SDL_PIXELFORMAT_RGB24        = $17101803
+    #SDL_PIXELFORMAT_BGR24        = $17401803
+    #SDL_PIXELFORMAT_XRGB8888     = $16161804
+    #SDL_PIXELFORMAT_XBGR8888     = $16561804
+    #SDL_PIXELFORMAT_ARGB8888     = $16362004
+    #SDL_PIXELFORMAT_RGBA8888     = $16462004
+    #SDL_PIXELFORMAT_ABGR8888     = $16762004
+    #SDL_PIXELFORMAT_BGRA8888     = $16862004
+    ;}
+
+    ;{ Window flags (SDL_video.h - SDL_WindowFlags, Uint64 bitfield)
+    #SDL_WINDOW_FULLSCREEN          = $0000000000000001
+    #SDL_WINDOW_OPENGL              = $0000000000000002
+    #SDL_WINDOW_OCCLUDED            = $0000000000000004
+    #SDL_WINDOW_HIDDEN              = $0000000000000008
+    #SDL_WINDOW_BORDERLESS          = $0000000000000010
+    #SDL_WINDOW_RESIZABLE           = $0000000000000020
+    #SDL_WINDOW_MINIMIZED           = $0000000000000040
+    #SDL_WINDOW_MAXIMIZED           = $0000000000000080
+    #SDL_WINDOW_MOUSE_GRABBED       = $0000000000000100
+    #SDL_WINDOW_INPUT_FOCUS         = $0000000000000200
+    #SDL_WINDOW_MOUSE_FOCUS         = $0000000000000400
+    #SDL_WINDOW_EXTERNAL            = $0000000000000800
+    #SDL_WINDOW_MODAL               = $0000000000001000
+    #SDL_WINDOW_HIGH_PIXEL_DENSITY  = $0000000000002000
+    #SDL_WINDOW_MOUSE_CAPTURE       = $0000000000004000
+    #SDL_WINDOW_MOUSE_RELATIVE_MODE = $0000000000008000
+    #SDL_WINDOW_ALWAYS_ON_TOP       = $0000000000010000
+    #SDL_WINDOW_UTILITY             = $0000000000020000
+    #SDL_WINDOW_TOOLTIP             = $0000000000040000
+    #SDL_WINDOW_POPUP_MENU          = $0000000000080000
+    #SDL_WINDOW_KEYBOARD_GRABBED    = $0000000000100000
+    #SDL_WINDOW_FILL_DOCUMENT       = $0000000000200000
+    #SDL_WINDOW_VULKAN              = $0000000010000000
+    #SDL_WINDOW_METAL               = $0000000020000000
+    #SDL_WINDOW_TRANSPARENT         = $0000000040000000
+
+    ; Special window-position values for CreateWindow / SetWindowPosition
+    #SDL_WINDOWPOS_UNDEFINED = $1FFF0000   ; let the OS choose
+    #SDL_WINDOWPOS_CENTERED  = $2FFF0000   ; center on primary display
+    ;}
+
+    ;{ Flash operation (SDL_video.h - SDL_FlashOperation enum, for FlashWindow)
+    #SDL_FLASH_CANCEL         = 0
+    #SDL_FLASH_BRIEFLY        = 1
+    #SDL_FLASH_UNTIL_FOCUSED  = 2
+    ;}
+
+    ;{ Color (SDL_pixels.h - SDL_Color struct, RGBA bytes)
+    Structure SDL_Color Align #PB_Structure_AlignC
+        r.a
+        g.a
+        b.a
+        a.a
+    EndStructure
+    ;}
+
+    ;{ Display mode (SDL_video.h - SDL_DisplayMode struct)
+    ; format is SDL_PixelFormat (Uint32 enum). Internal pointer is opaque.
+    Structure SDL_DisplayMode Align #PB_Structure_AlignC
+        displayID.l
+        format.l                      ; SDL_PixelFormat
+        w.l
+        h.l
+        pixel_density.f
+        refresh_rate.f
+        refresh_rate_numerator.l
+        refresh_rate_denominator.l
+        *internal                     ; SDL_DisplayModeData * (opaque)
+    EndStructure
     ;}
 
     ;{ Touch finger (SDL_touch.h - SDL_Finger struct)
@@ -1779,6 +2557,290 @@ DeclareModule SDL3
     Declare.b ScreenKeyboardShown(*Window)
     ;}
 
+    ;{ Video / Window management (SDL_video.h - Phase 1)
+    ; Drivers + system
+    Declare.l GetNumVideoDrivers()
+    Declare.s GetVideoDriver(Index.l)
+    Declare.s GetCurrentVideoDriver()
+
+    ; Displays
+    Declare.i GetDisplays(*OutCount)                    ; SDL_DisplayID *, FreeMem when done
+    Declare.l GetPrimaryDisplay()
+    Declare.s GetDisplayName(DisplayID.l)
+    Declare.b GetDisplayBounds(DisplayID.l, *OutRect.SDL_Rect)
+    Declare.b GetDisplayUsableBounds(DisplayID.l, *OutRect.SDL_Rect)
+    Declare.i GetCurrentDisplayMode(DisplayID.l)        ; const SDL_DisplayMode * (do not free)
+    Declare.i GetDesktopDisplayMode(DisplayID.l)
+    Declare.l GetDisplayForWindow(*Window)
+
+    ; Window lifecycle
+    Declare.i CreateWindow(Title.s, W.l, H.l, Flags.q)
+    Declare   DestroyWindow(*Window)
+    Declare.i GetWindows(*OutCount)                     ; SDL_Window **, FreeMem when done
+    Declare.l GetWindowID(*Window)
+    Declare.i GetWindowFromID(WindowID.l)
+
+    ; Window properties / queries
+    ; Note: SDL_GetWindowTitle/SDL_SetWindowTitle/SDL_HideWindow collide with PB's Window library.
+    ; Renamed to noun-first form (WindowGetTitle/WindowSetTitle/WindowHide) to avoid clash.
+    Declare.s WindowGetTitle(*Window)
+    Declare.b WindowSetTitle(*Window, Title.s)
+    Declare.b GetWindowSize(*Window, *OutW, *OutH)
+    Declare.b SetWindowSize(*Window, W.l, H.l)
+    Declare.b GetWindowSizeInPixels(*Window, *OutW, *OutH)
+    Declare.b GetWindowPosition(*Window, *OutX, *OutY)
+    Declare.b SetWindowPosition(*Window, X.l, Y.l)
+    Declare.q GetWindowFlags(*Window)
+    Declare.f GetWindowDisplayScale(*Window)
+
+    ; Window visibility / state
+    Declare.b ShowWindow(*Window)
+    Declare.b WindowHide(*Window)
+    Declare.b RaiseWindow(*Window)
+    Declare.b MaximizeWindow(*Window)
+    Declare.b MinimizeWindow(*Window)
+    Declare.b RestoreWindow(*Window)
+    Declare.b SetWindowResizable(*Window, Resizable.b)
+    Declare.b SetWindowFullscreen(*Window, Fullscreen.b)
+    Declare.b SetWindowBordered(*Window, Bordered.b)
+
+    ; Window surface (simple painting - no Renderer needed)
+    Declare.i GetWindowSurface(*Window)                 ; SDL_Surface * (do not destroy directly)
+    Declare.b UpdateWindowSurface(*Window)
+    Declare.b DestroyWindowSurface(*Window)
+    Declare.b FillSurfaceRect(*Surface, *Rect.SDL_Rect, MappedColor.l)
+    Declare.l MapSurfaceRGB(*Surface, R.b, G.b, B.b)
+    Declare.l MapSurfaceRGBA(*Surface, R.b, G.b, B.b, A.b)
+    ;}
+
+    ;{ GPU (SDL_gpu.h - Phase 3A: device + swapchain + render pass)
+    ; Drivers
+    Declare.l GetNumGPUDrivers()
+    Declare.s GetGPUDriver(Index.l)
+
+    ; Device lifecycle
+    Declare.i CreateGPUDevice(FormatFlags.l, DebugMode.b, Name.s)
+    Declare.i CreateGPUDeviceWithProperties(Props.l)
+    Declare   DestroyGPUDevice(*Device)
+    Declare.s GetGPUDeviceDriver(*Device)
+    Declare.l GetGPUDeviceProperties(*Device)
+    Declare.l GetGPUShaderFormats(*Device)
+
+    ; Window claim + swapchain
+    Declare.b ClaimWindowForGPUDevice(*Device, *Window)
+    Declare   ReleaseWindowFromGPUDevice(*Device, *Window)
+    Declare.b WindowSupportsGPUPresentMode(*Device, *Window, PresentMode.l)
+    Declare.b WindowSupportsGPUSwapchainComposition(*Device, *Window, Composition.l)
+    Declare.l GetGPUSwapchainTextureFormat(*Device, *Window)
+    Declare.b SetGPUSwapchainParameters(*Device, *Window, Composition.l, PresentMode.l)
+    Declare.b SetGPUAllowedFramesInFlight(*Device, AllowedFramesInFlight.l)
+    Declare.b WaitForGPUSwapchain(*Device, *Window)
+
+    ; Command buffers + swapchain texture acquisition
+    Declare.i AcquireGPUCommandBuffer(*Device)
+    Declare.b AcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+    Declare.b WaitAndAcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+    Declare.b SubmitGPUCommandBuffer(*CommandBuffer)
+    Declare.i SubmitGPUCommandBufferAndAcquireFence(*CommandBuffer)
+    Declare.b CancelGPUCommandBuffer(*CommandBuffer)
+
+    ; Render pass
+    Declare.i BeginGPURenderPass(*CommandBuffer, *ColorTargets.SDL_GPUColorTargetInfo, NumColorTargets.l, *DepthStencilTarget.SDL_GPUDepthStencilTargetInfo)
+    Declare   EndGPURenderPass(*RenderPass)
+    Declare   SetGPUViewport(*RenderPass, *Viewport.SDL_GPUViewport)
+    Declare   SetGPUScissor(*RenderPass, *Scissor.SDL_Rect)
+
+    ; Fences + sync
+    Declare.b WaitForGPUFences(*Device, WaitAll.b, *Fences, NumFences.l)
+    Declare.b QueryGPUFence(*Device, *Fence)
+    Declare   ReleaseGPUFence(*Device, *Fence)
+    Declare.b WaitForGPUIdle(*Device)
+
+    ; Pixel format conversions
+    Declare.l GetGPUTextureFormatFromPixelFormat(PixelFormat.l)
+    Declare.l GetPixelFormatFromGPUTextureFormat(TextureFormat.l)
+
+    ; --- Phase 3B ---
+    ; Shaders
+    Declare.i CreateGPUShader(*Device, *CreateInfo.SDL_GPUShaderCreateInfo)
+    Declare   ReleaseGPUShader(*Device, *Shader)
+
+    ; Graphics pipelines
+    Declare.i CreateGPUGraphicsPipeline(*Device, *CreateInfo.SDL_GPUGraphicsPipelineCreateInfo)
+    Declare   ReleaseGPUGraphicsPipeline(*Device, *Pipeline)
+
+    ; Buffers
+    Declare.i CreateGPUBuffer(*Device, *CreateInfo.SDL_GPUBufferCreateInfo)
+    Declare   ReleaseGPUBuffer(*Device, *Buffer)
+    Declare   SetGPUBufferName(*Device, *Buffer, Name.s)
+
+    ; Transfer buffers + mapping
+    Declare.i CreateGPUTransferBuffer(*Device, *CreateInfo.SDL_GPUTransferBufferCreateInfo)
+    Declare   ReleaseGPUTransferBuffer(*Device, *TransferBuffer)
+    Declare.i MapGPUTransferBuffer(*Device, *TransferBuffer, Cycle.b)
+    Declare   UnmapGPUTransferBuffer(*Device, *TransferBuffer)
+
+    ; Copy pass (used for buffer/texture uploads)
+    Declare.i BeginGPUCopyPass(*CommandBuffer)
+    Declare   EndGPUCopyPass(*CopyPass)
+    Declare   UploadToGPUBuffer(*CopyPass, *Source.SDL_GPUTransferBufferLocation, *Destination.SDL_GPUBufferRegion, Cycle.b)
+
+    ; Render pass binding + draw
+    Declare   BindGPUGraphicsPipeline(*RenderPass, *Pipeline)
+    Declare   BindGPUVertexBuffers(*RenderPass, FirstSlot.l, *Bindings.SDL_GPUBufferBinding, NumBindings.l)
+    Declare   DrawGPUPrimitives(*RenderPass, NumVertices.l, NumInstances.l, FirstVertex.l, FirstInstance.l)
+
+    ; --- Phase 3C: Textures + samplers + indexed draw ---
+    ; Textures
+    Declare.i CreateGPUTexture(*Device, *CreateInfo.SDL_GPUTextureCreateInfo)
+    Declare   ReleaseGPUTexture(*Device, *Texture)
+    Declare   SetGPUTextureName(*Device, *Texture, Name.s)
+    Declare.l CalculateGPUTextureFormatSize(Format.l, Width.l, Height.l, DepthOrLayerCount.l)
+
+    ; Samplers
+    Declare.i CreateGPUSampler(*Device, *CreateInfo.SDL_GPUSamplerCreateInfo)
+    Declare   ReleaseGPUSampler(*Device, *Sampler)
+
+    ; Texture data movement (in a copy pass for upload/download, on a cmd buffer for blit/mipmaps)
+    Declare   UploadToGPUTexture(*CopyPass, *Source.SDL_GPUTextureTransferInfo, *Destination.SDL_GPUTextureRegion, Cycle.b)
+    Declare   DownloadFromGPUTexture(*CopyPass, *Source.SDL_GPUTextureRegion, *Destination.SDL_GPUTextureTransferInfo)
+    Declare   BlitGPUTexture(*CommandBuffer, *Info.SDL_GPUBlitInfo)
+    Declare   GenerateMipmapsForGPUTexture(*CommandBuffer, *Texture)
+
+    ; Texture+sampler bindings (per stage)
+    Declare   BindGPUVertexSamplers(*RenderPass, FirstSlot.l, *Bindings.SDL_GPUTextureSamplerBinding, NumBindings.l)
+    Declare   BindGPUFragmentSamplers(*RenderPass, FirstSlot.l, *Bindings.SDL_GPUTextureSamplerBinding, NumBindings.l)
+
+    ; Storage bindings (per stage) - complete the trio with the compute ones we have
+    Declare   BindGPUVertexStorageBuffers(*RenderPass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+    Declare   BindGPUFragmentStorageBuffers(*RenderPass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+    Declare   BindGPUVertexStorageTextures(*RenderPass, FirstSlot.l, *StorageTextures, NumBindings.l)
+    Declare   BindGPUFragmentStorageTextures(*RenderPass, FirstSlot.l, *StorageTextures, NumBindings.l)
+
+    ; Indexed drawing
+    Declare   BindGPUIndexBuffer(*RenderPass, *Binding.SDL_GPUBufferBinding, IndexElementSize.l)
+    Declare   DrawGPUIndexedPrimitives(*RenderPass, NumIndices.l, NumInstances.l, FirstIndex.l, VertexOffset.l, FirstInstance.l)
+
+    ; --- Phase 3D ---
+    ; Uniforms - push small data ("push constants") to a shader stage's uniform slot
+    Declare   PushGPUVertexUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+    Declare   PushGPUFragmentUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+    Declare   PushGPUComputeUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+
+    ; Compute pipeline
+    Declare.i CreateGPUComputePipeline(*Device, *CreateInfo.SDL_GPUComputePipelineCreateInfo)
+    Declare   ReleaseGPUComputePipeline(*Device, *Pipeline)
+    Declare.i BeginGPUComputePass(*CommandBuffer, *StorageTextureBindings.SDL_GPUStorageTextureReadWriteBinding, NumTextureBindings.l, *StorageBufferBindings.SDL_GPUStorageBufferReadWriteBinding, NumBufferBindings.l)
+    Declare   EndGPUComputePass(*ComputePass)
+    Declare   BindGPUComputePipeline(*ComputePass, *Pipeline)
+    Declare   DispatchGPUCompute(*ComputePass, GroupCountX.l, GroupCountY.l, GroupCountZ.l)
+    Declare   DispatchGPUComputeIndirect(*ComputePass, *Buffer, Offset.l)
+    Declare   BindGPUComputeStorageBuffers(*ComputePass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+    Declare   BindGPUComputeStorageTextures(*ComputePass, FirstSlot.l, *StorageTextures, NumBindings.l)
+    ;}
+
+    ;{ Renderer (SDL_render.h - Phase 2: hardware-accelerated 2D)
+    ; Drivers
+    Declare.l GetNumRenderDrivers()
+    Declare.s GetRenderDriver(Index.l)
+
+    ; Lifecycle
+    Declare.i CreateRenderer(*Window, Name.s)
+    Declare.b CreateWindowAndRenderer(Title.s, W.l, H.l, WindowFlags.q, *OutWindow, *OutRenderer)
+    Declare.i CreateSoftwareRenderer(*Surface)
+    Declare   DestroyRenderer(*Renderer)
+    Declare.i GetRenderer(*Window)
+    Declare.i GetRenderWindow(*Renderer)
+    Declare.s GetRendererName(*Renderer)
+    Declare.l GetRendererProperties(*Renderer)
+    Declare.b FlushRenderer(*Renderer)
+
+    ; Drawing state
+    Declare.b SetRenderDrawColor(*Renderer, R.b, G.b, B.b, A.b)
+    Declare.b GetRenderDrawColor(*Renderer, *OutR, *OutG, *OutB, *OutA)
+    Declare.b SetRenderDrawBlendMode(*Renderer, BlendMode.l)
+    Declare.b GetRenderDrawBlendMode(*Renderer, *OutBlendMode)
+    Declare.b SetRenderVSync(*Renderer, VSync.l)
+    Declare.b GetRenderVSync(*Renderer, *OutVSync)
+
+    ; Frame
+    Declare.b RenderClear(*Renderer)
+    Declare.b RenderPresent(*Renderer)
+
+    ; Primitive drawing (all coords are float)
+    Declare.b RenderPoint(*Renderer, X.f, Y.f)
+    Declare.b RenderPoints(*Renderer, *Points.SDL_FPoint, Count.l)
+    Declare.b RenderLine(*Renderer, X1.f, Y1.f, X2.f, Y2.f)
+    Declare.b RenderLines(*Renderer, *Points.SDL_FPoint, Count.l)
+    Declare.b RenderRect(*Renderer, *Rect.SDL_FRect)
+    Declare.b RenderRects(*Renderer, *Rects.SDL_FRect, Count.l)
+    Declare.b RenderFillRect(*Renderer, *Rect.SDL_FRect)
+    Declare.b RenderFillRects(*Renderer, *Rects.SDL_FRect, Count.l)
+
+    ; Debug text - a small built-in font for diagnostics (NOT for production UI)
+    Declare.b RenderDebugText(*Renderer, X.f, Y.f, Str.s)
+
+    ; Viewport / clip / scale / logical presentation
+    Declare.b SetRenderViewport(*Renderer, *Rect.SDL_Rect)
+    Declare.b GetRenderViewport(*Renderer, *OutRect.SDL_Rect)
+    Declare.b RenderViewportSet(*Renderer)
+    Declare.b SetRenderClipRect(*Renderer, *Rect.SDL_Rect)
+    Declare.b GetRenderClipRect(*Renderer, *OutRect.SDL_Rect)
+    Declare.b RenderClipEnabled(*Renderer)
+    Declare.b SetRenderScale(*Renderer, ScaleX.f, ScaleY.f)
+    Declare.b GetRenderScale(*Renderer, *OutScaleX, *OutScaleY)
+    Declare.b SetRenderLogicalPresentation(*Renderer, W.l, H.l, Mode.l)
+    Declare.b GetRenderLogicalPresentation(*Renderer, *OutW, *OutH, *OutMode)
+
+    ; Output sizes
+    Declare.b GetRenderOutputSize(*Renderer, *OutW, *OutH)
+    Declare.b GetCurrentRenderOutputSize(*Renderer, *OutW, *OutH)
+
+    ; Coordinate transforms
+    Declare.b RenderCoordinatesFromWindow(*Renderer, WinX.f, WinY.f, *OutX, *OutY)
+    Declare.b RenderCoordinatesToWindow(*Renderer, X.f, Y.f, *OutWinX, *OutWinY)
+    Declare.b ConvertEventToRenderCoordinates(*Renderer, *Event.SDL_Event)
+
+    ; Render target
+    Declare.b SetRenderTarget(*Renderer, *Texture)
+    Declare.i GetRenderTarget(*Renderer)
+
+    ; Read pixels back from the renderer (allocates an SDL_Surface, caller destroys)
+    Declare.i RenderReadPixels(*Renderer, *Rect.SDL_Rect)
+
+    ; Texture lifecycle (TextureCreate renamed - PB reserves CreateTexture from 3D Texture lib)
+    Declare.i TextureCreate(*Renderer, PixelFormat.l, Access.l, W.l, H.l)
+    Declare.i CreateTextureFromSurface(*Renderer, *Surface)
+    Declare   DestroyTexture(*Texture)
+    Declare.b GetTextureSize(*Texture, *OutW, *OutH)
+    Declare.l GetTextureProperties(*Texture)
+    Declare.i GetRendererFromTexture(*Texture)
+
+    ; Texture state
+    Declare.b SetTextureBlendMode(*Texture, BlendMode.l)
+    Declare.b GetTextureBlendMode(*Texture, *OutBlendMode)
+    Declare.b SetTextureAlphaMod(*Texture, Alpha.b)
+    Declare.b GetTextureAlphaMod(*Texture, *OutAlpha)
+    Declare.b SetTextureColorMod(*Texture, R.b, G.b, B.b)
+    Declare.b GetTextureColorMod(*Texture, *OutR, *OutG, *OutB)
+    Declare.b SetTextureScaleMode(*Texture, ScaleMode.l)
+    Declare.b GetTextureScaleMode(*Texture, *OutScaleMode)
+    Declare.b SetRenderTextureAddressMode(*Renderer, UMode.l, VMode.l)
+    Declare.b GetRenderTextureAddressMode(*Renderer, *OutUMode, *OutVMode)
+
+    ; Texture pixel data
+    Declare.b UpdateTexture(*Texture, *Rect.SDL_Rect, *Pixels, Pitch.l)
+    Declare.b LockTexture(*Texture, *Rect.SDL_Rect, *OutPixelsPtr, *OutPitch)
+    Declare.b LockTextureToSurface(*Texture, *Rect.SDL_Rect, *OutSurfacePtr)
+    Declare   UnlockTexture(*Texture)
+
+    ; Texture rendering
+    Declare.b RenderTexture(*Renderer, *Texture, *SrcRect.SDL_FRect, *DstRect.SDL_FRect)
+    Declare.b RenderTextureRotated(*Renderer, *Texture, *SrcRect.SDL_FRect, *DstRect.SDL_FRect, Angle.d, *Center.SDL_FPoint, Flip.l)
+    Declare.b RenderTextureTiled(*Renderer, *Texture, *SrcRect.SDL_FRect, Scale.f, *DstRect.SDL_FRect)
+    Declare.b RenderTextureAffine(*Renderer, *Texture, *SrcRect.SDL_FRect, *Origin.SDL_FPoint, *Right.SDL_FPoint, *Down.SDL_FPoint)
+    ;}
+
     ;{ Touch (SDL_touch.h)
     Declare.i GetTouchDevices(*OutCount)         ; SDL_TouchID *, FreeMem when done
     Declare.s GetTouchDeviceName(TouchID.q)
@@ -2677,6 +3739,204 @@ Module SDL3
     PrototypeC.b Proto_GetSensorData(*Sensor, *FloatData, NumValues.l)
     PrototypeC   Proto_CloseSensor(*Sensor)
     PrototypeC   Proto_UpdateSensors()
+
+    PrototypeC.l Proto_GetNumVideoDrivers()
+    PrototypeC.i Proto_GetVideoDriver(Index.l)
+    PrototypeC.i Proto_GetCurrentVideoDriver()
+    PrototypeC.i Proto_GetDisplays(*OutCount)
+    PrototypeC.l Proto_GetPrimaryDisplay()
+    PrototypeC.i Proto_GetDisplayName(DisplayID.l)
+    PrototypeC.b Proto_GetDisplayBounds(DisplayID.l, *OutRect)
+    PrototypeC.b Proto_GetDisplayUsableBounds(DisplayID.l, *OutRect)
+    PrototypeC.i Proto_GetCurrentDisplayMode(DisplayID.l)
+    PrototypeC.i Proto_GetDesktopDisplayMode(DisplayID.l)
+    PrototypeC.l Proto_GetDisplayForWindow(*Window)
+    PrototypeC.i Proto_CreateWindow(Title.p-utf8, W.l, H.l, Flags.q)
+    PrototypeC   Proto_DestroyWindow(*Window)
+    PrototypeC.i Proto_GetWindows(*OutCount)
+    PrototypeC.l Proto_GetWindowID(*Window)
+    PrototypeC.i Proto_GetWindowFromID(WindowID.l)
+    PrototypeC.i Proto_GetWindowTitle(*Window)
+    PrototypeC.b Proto_SetWindowTitle(*Window, Title.p-utf8)
+    PrototypeC.b Proto_GetWindowSize(*Window, *OutW, *OutH)
+    PrototypeC.b Proto_SetWindowSize(*Window, W.l, H.l)
+    PrototypeC.b Proto_GetWindowSizeInPixels(*Window, *OutW, *OutH)
+    PrototypeC.b Proto_GetWindowPosition(*Window, *OutX, *OutY)
+    PrototypeC.b Proto_SetWindowPosition(*Window, X.l, Y.l)
+    PrototypeC.q Proto_GetWindowFlags(*Window)
+    PrototypeC.f Proto_GetWindowDisplayScale(*Window)
+    PrototypeC.b Proto_ShowWindow(*Window)
+    PrototypeC.b Proto_HideWindow(*Window)
+    PrototypeC.b Proto_RaiseWindow(*Window)
+    PrototypeC.b Proto_MaximizeWindow(*Window)
+    PrototypeC.b Proto_MinimizeWindow(*Window)
+    PrototypeC.b Proto_RestoreWindow(*Window)
+    PrototypeC.b Proto_SetWindowResizable(*Window, Resizable.b)
+    PrototypeC.b Proto_SetWindowFullscreen(*Window, Fullscreen.b)
+    PrototypeC.b Proto_SetWindowBordered(*Window, Bordered.b)
+    PrototypeC.i Proto_GetWindowSurface(*Window)
+    PrototypeC.b Proto_UpdateWindowSurface(*Window)
+    PrototypeC.b Proto_DestroyWindowSurface(*Window)
+    PrototypeC.b Proto_FillSurfaceRect(*Surface, *Rect, MappedColor.l)
+    PrototypeC.l Proto_MapSurfaceRGB(*Surface, R.b, G.b, B.b)
+    PrototypeC.l Proto_MapSurfaceRGBA(*Surface, R.b, G.b, B.b, A.b)
+
+    PrototypeC.l Proto_GetNumRenderDrivers()
+    PrototypeC.i Proto_GetRenderDriver(Index.l)
+    ; CreateRenderer: when Name is empty/null SDL must see NULL to auto-pick the best driver.
+    ; Raw pointer here; the wrapper allocates a UTF-8 buffer only when Name is non-empty.
+    PrototypeC.i Proto_CreateRenderer(*Window, *Name)
+    PrototypeC.b Proto_CreateWindowAndRenderer(Title.p-utf8, W.l, H.l, WindowFlags.q, *OutWindow, *OutRenderer)
+    PrototypeC.i Proto_CreateSoftwareRenderer(*Surface)
+    PrototypeC   Proto_DestroyRenderer(*Renderer)
+    PrototypeC.i Proto_GetRenderer(*Window)
+    PrototypeC.i Proto_GetRenderWindow(*Renderer)
+    PrototypeC.i Proto_GetRendererName(*Renderer)
+    PrototypeC.l Proto_GetRendererProperties(*Renderer)
+    PrototypeC.b Proto_FlushRenderer(*Renderer)
+    PrototypeC.b Proto_SetRenderDrawColor(*Renderer, R.b, G.b, B.b, A.b)
+    PrototypeC.b Proto_GetRenderDrawColor(*Renderer, *OutR, *OutG, *OutB, *OutA)
+    PrototypeC.b Proto_SetRenderDrawBlendMode(*Renderer, BlendMode.l)
+    PrototypeC.b Proto_GetRenderDrawBlendMode(*Renderer, *OutBlendMode)
+    PrototypeC.b Proto_SetRenderVSync(*Renderer, VSync.l)
+    PrototypeC.b Proto_GetRenderVSync(*Renderer, *OutVSync)
+    PrototypeC.b Proto_RenderClear(*Renderer)
+    PrototypeC.b Proto_RenderPresent(*Renderer)
+    PrototypeC.b Proto_RenderPoint(*Renderer, X.f, Y.f)
+    PrototypeC.b Proto_RenderPoints(*Renderer, *Points, Count.l)
+    PrototypeC.b Proto_RenderLine(*Renderer, X1.f, Y1.f, X2.f, Y2.f)
+    PrototypeC.b Proto_RenderLines(*Renderer, *Points, Count.l)
+    PrototypeC.b Proto_RenderRect(*Renderer, *Rect)
+    PrototypeC.b Proto_RenderRects(*Renderer, *Rects, Count.l)
+    PrototypeC.b Proto_RenderFillRect(*Renderer, *Rect)
+    PrototypeC.b Proto_RenderFillRects(*Renderer, *Rects, Count.l)
+    PrototypeC.b Proto_RenderDebugText(*Renderer, X.f, Y.f, Str.p-utf8)
+    PrototypeC.b Proto_SetRenderViewport(*Renderer, *Rect)
+    PrototypeC.b Proto_GetRenderViewport(*Renderer, *OutRect)
+    PrototypeC.b Proto_RenderViewportSet(*Renderer)
+    PrototypeC.b Proto_SetRenderClipRect(*Renderer, *Rect)
+    PrototypeC.b Proto_GetRenderClipRect(*Renderer, *OutRect)
+    PrototypeC.b Proto_RenderClipEnabled(*Renderer)
+    PrototypeC.b Proto_SetRenderScale(*Renderer, ScaleX.f, ScaleY.f)
+    PrototypeC.b Proto_GetRenderScale(*Renderer, *OutScaleX, *OutScaleY)
+    PrototypeC.b Proto_SetRenderLogicalPresentation(*Renderer, W.l, H.l, Mode.l)
+    PrototypeC.b Proto_GetRenderLogicalPresentation(*Renderer, *OutW, *OutH, *OutMode)
+    PrototypeC.b Proto_GetRenderOutputSize(*Renderer, *OutW, *OutH)
+    PrototypeC.b Proto_GetCurrentRenderOutputSize(*Renderer, *OutW, *OutH)
+    PrototypeC.b Proto_RenderCoordinatesFromWindow(*Renderer, WinX.f, WinY.f, *OutX, *OutY)
+    PrototypeC.b Proto_RenderCoordinatesToWindow(*Renderer, X.f, Y.f, *OutWinX, *OutWinY)
+    PrototypeC.b Proto_ConvertEventToRenderCoordinates(*Renderer, *Event)
+    PrototypeC.b Proto_SetRenderTarget(*Renderer, *Texture)
+    PrototypeC.i Proto_GetRenderTarget(*Renderer)
+    PrototypeC.i Proto_RenderReadPixels(*Renderer, *Rect)
+    PrototypeC.i Proto_CreateTexture(*Renderer, PixelFormat.l, Access.l, W.l, H.l)
+    PrototypeC.i Proto_CreateTextureFromSurface(*Renderer, *Surface)
+    PrototypeC   Proto_DestroyTexture(*Texture)
+    PrototypeC.b Proto_GetTextureSize(*Texture, *OutW, *OutH)
+    PrototypeC.l Proto_GetTextureProperties(*Texture)
+    PrototypeC.i Proto_GetRendererFromTexture(*Texture)
+    PrototypeC.b Proto_SetTextureBlendMode(*Texture, BlendMode.l)
+    PrototypeC.b Proto_GetTextureBlendMode(*Texture, *OutBlendMode)
+    PrototypeC.b Proto_SetTextureAlphaMod(*Texture, Alpha.b)
+    PrototypeC.b Proto_GetTextureAlphaMod(*Texture, *OutAlpha)
+    PrototypeC.b Proto_SetTextureColorMod(*Texture, R.b, G.b, B.b)
+    PrototypeC.b Proto_GetTextureColorMod(*Texture, *OutR, *OutG, *OutB)
+    PrototypeC.b Proto_SetTextureScaleMode(*Texture, ScaleMode.l)
+    PrototypeC.b Proto_GetTextureScaleMode(*Texture, *OutScaleMode)
+    PrototypeC.b Proto_SetRenderTextureAddressMode(*Renderer, UMode.l, VMode.l)
+    PrototypeC.b Proto_GetRenderTextureAddressMode(*Renderer, *OutUMode, *OutVMode)
+    PrototypeC.b Proto_UpdateTexture(*Texture, *Rect, *Pixels, Pitch.l)
+    PrototypeC.b Proto_LockTexture(*Texture, *Rect, *OutPixelsPtr, *OutPitch)
+    PrototypeC.b Proto_LockTextureToSurface(*Texture, *Rect, *OutSurfacePtr)
+    PrototypeC   Proto_UnlockTexture(*Texture)
+    PrototypeC.b Proto_RenderTexture(*Renderer, *Texture, *SrcRect, *DstRect)
+    PrototypeC.b Proto_RenderTextureRotated(*Renderer, *Texture, *SrcRect, *DstRect, Angle.d, *Center, Flip.l)
+    PrototypeC.b Proto_RenderTextureTiled(*Renderer, *Texture, *SrcRect, Scale.f, *DstRect)
+    PrototypeC.b Proto_RenderTextureAffine(*Renderer, *Texture, *SrcRect, *Origin, *Right, *Down)
+
+    PrototypeC.l Proto_GetNumGPUDrivers()
+    PrototypeC.i Proto_GetGPUDriver(Index.l)
+    ; CreateGPUDevice: same NULL-vs-empty-string concern as CreateRenderer.
+    PrototypeC.i Proto_CreateGPUDevice(FormatFlags.l, DebugMode.b, *Name)
+    PrototypeC.i Proto_CreateGPUDeviceWithProperties(Props.l)
+    PrototypeC   Proto_DestroyGPUDevice(*Device)
+    PrototypeC.i Proto_GetGPUDeviceDriver(*Device)
+    PrototypeC.l Proto_GetGPUDeviceProperties(*Device)
+    PrototypeC.l Proto_GetGPUShaderFormats(*Device)
+    PrototypeC.b Proto_ClaimWindowForGPUDevice(*Device, *Window)
+    PrototypeC   Proto_ReleaseWindowFromGPUDevice(*Device, *Window)
+    PrototypeC.b Proto_WindowSupportsGPUPresentMode(*Device, *Window, PresentMode.l)
+    PrototypeC.b Proto_WindowSupportsGPUSwapchainComposition(*Device, *Window, Composition.l)
+    PrototypeC.l Proto_GetGPUSwapchainTextureFormat(*Device, *Window)
+    PrototypeC.b Proto_SetGPUSwapchainParameters(*Device, *Window, Composition.l, PresentMode.l)
+    PrototypeC.b Proto_SetGPUAllowedFramesInFlight(*Device, AllowedFramesInFlight.l)
+    PrototypeC.b Proto_WaitForGPUSwapchain(*Device, *Window)
+    PrototypeC.i Proto_AcquireGPUCommandBuffer(*Device)
+    PrototypeC.b Proto_AcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+    PrototypeC.b Proto_WaitAndAcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+    PrototypeC.b Proto_SubmitGPUCommandBuffer(*CommandBuffer)
+    PrototypeC.i Proto_SubmitGPUCommandBufferAndAcquireFence(*CommandBuffer)
+    PrototypeC.b Proto_CancelGPUCommandBuffer(*CommandBuffer)
+    PrototypeC.i Proto_BeginGPURenderPass(*CommandBuffer, *ColorTargets, NumColorTargets.l, *DepthStencilTarget)
+    PrototypeC   Proto_EndGPURenderPass(*RenderPass)
+    PrototypeC   Proto_SetGPUViewport(*RenderPass, *Viewport)
+    PrototypeC   Proto_SetGPUScissor(*RenderPass, *Scissor)
+    PrototypeC.b Proto_WaitForGPUFences(*Device, WaitAll.b, *Fences, NumFences.l)
+    PrototypeC.b Proto_QueryGPUFence(*Device, *Fence)
+    PrototypeC   Proto_ReleaseGPUFence(*Device, *Fence)
+    PrototypeC.b Proto_WaitForGPUIdle(*Device)
+    PrototypeC.l Proto_GetGPUTextureFormatFromPixelFormat(PixelFormat.l)
+    PrototypeC.l Proto_GetPixelFormatFromGPUTextureFormat(TextureFormat.l)
+
+    PrototypeC.i Proto_CreateGPUShader(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUShader(*Device, *Shader)
+    PrototypeC.i Proto_CreateGPUGraphicsPipeline(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUGraphicsPipeline(*Device, *Pipeline)
+    PrototypeC.i Proto_CreateGPUBuffer(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUBuffer(*Device, *Buffer)
+    PrototypeC   Proto_SetGPUBufferName(*Device, *Buffer, Name.p-utf8)
+    PrototypeC.i Proto_CreateGPUTransferBuffer(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUTransferBuffer(*Device, *TransferBuffer)
+    PrototypeC.i Proto_MapGPUTransferBuffer(*Device, *TransferBuffer, Cycle.b)
+    PrototypeC   Proto_UnmapGPUTransferBuffer(*Device, *TransferBuffer)
+    PrototypeC.i Proto_BeginGPUCopyPass(*CommandBuffer)
+    PrototypeC   Proto_EndGPUCopyPass(*CopyPass)
+    PrototypeC   Proto_UploadToGPUBuffer(*CopyPass, *Source, *Destination, Cycle.b)
+    PrototypeC   Proto_BindGPUGraphicsPipeline(*RenderPass, *Pipeline)
+    PrototypeC   Proto_BindGPUVertexBuffers(*RenderPass, FirstSlot.l, *Bindings, NumBindings.l)
+    PrototypeC   Proto_DrawGPUPrimitives(*RenderPass, NumVertices.l, NumInstances.l, FirstVertex.l, FirstInstance.l)
+
+    PrototypeC.i Proto_CreateGPUTexture(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUTexture(*Device, *Texture)
+    PrototypeC   Proto_SetGPUTextureName(*Device, *Texture, Name.p-utf8)
+    PrototypeC.l Proto_CalculateGPUTextureFormatSize(Format.l, Width.l, Height.l, DepthOrLayerCount.l)
+    PrototypeC.i Proto_CreateGPUSampler(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUSampler(*Device, *Sampler)
+    PrototypeC   Proto_UploadToGPUTexture(*CopyPass, *Source, *Destination, Cycle.b)
+    PrototypeC   Proto_DownloadFromGPUTexture(*CopyPass, *Source, *Destination)
+    PrototypeC   Proto_BlitGPUTexture(*CommandBuffer, *Info)
+    PrototypeC   Proto_GenerateMipmapsForGPUTexture(*CommandBuffer, *Texture)
+    PrototypeC   Proto_BindGPUVertexSamplers(*RenderPass, FirstSlot.l, *Bindings, NumBindings.l)
+    PrototypeC   Proto_BindGPUFragmentSamplers(*RenderPass, FirstSlot.l, *Bindings, NumBindings.l)
+    PrototypeC   Proto_BindGPUVertexStorageBuffers(*RenderPass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+    PrototypeC   Proto_BindGPUFragmentStorageBuffers(*RenderPass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+    PrototypeC   Proto_BindGPUVertexStorageTextures(*RenderPass, FirstSlot.l, *StorageTextures, NumBindings.l)
+    PrototypeC   Proto_BindGPUFragmentStorageTextures(*RenderPass, FirstSlot.l, *StorageTextures, NumBindings.l)
+    PrototypeC   Proto_BindGPUIndexBuffer(*RenderPass, *Binding, IndexElementSize.l)
+    PrototypeC   Proto_DrawGPUIndexedPrimitives(*RenderPass, NumIndices.l, NumInstances.l, FirstIndex.l, VertexOffset.l, FirstInstance.l)
+
+    PrototypeC   Proto_PushGPUVertexUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+    PrototypeC   Proto_PushGPUFragmentUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+    PrototypeC   Proto_PushGPUComputeUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+    PrototypeC.i Proto_CreateGPUComputePipeline(*Device, *CreateInfo)
+    PrototypeC   Proto_ReleaseGPUComputePipeline(*Device, *Pipeline)
+    PrototypeC.i Proto_BeginGPUComputePass(*CommandBuffer, *StorageTextureBindings, NumTextureBindings.l, *StorageBufferBindings, NumBufferBindings.l)
+    PrototypeC   Proto_EndGPUComputePass(*ComputePass)
+    PrototypeC   Proto_BindGPUComputePipeline(*ComputePass, *Pipeline)
+    PrototypeC   Proto_DispatchGPUCompute(*ComputePass, GroupCountX.l, GroupCountY.l, GroupCountZ.l)
+    PrototypeC   Proto_DispatchGPUComputeIndirect(*ComputePass, *Buffer, Offset.l)
+    PrototypeC   Proto_BindGPUComputeStorageBuffers(*ComputePass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+    PrototypeC   Proto_BindGPUComputeStorageTextures(*ComputePass, FirstSlot.l, *StorageTextures, NumBindings.l)
     ;}
 
     ;{ Function pointers
@@ -2980,6 +4240,201 @@ Module SDL3
     Global pGetSensorData.Proto_GetSensorData
     Global pCloseSensor.Proto_CloseSensor
     Global pUpdateSensors.Proto_UpdateSensors
+
+    Global pGetNumVideoDrivers.Proto_GetNumVideoDrivers
+    Global pGetVideoDriver.Proto_GetVideoDriver
+    Global pGetCurrentVideoDriver.Proto_GetCurrentVideoDriver
+    Global pGetDisplays.Proto_GetDisplays
+    Global pGetPrimaryDisplay.Proto_GetPrimaryDisplay
+    Global pGetDisplayName.Proto_GetDisplayName
+    Global pGetDisplayBounds.Proto_GetDisplayBounds
+    Global pGetDisplayUsableBounds.Proto_GetDisplayUsableBounds
+    Global pGetCurrentDisplayMode.Proto_GetCurrentDisplayMode
+    Global pGetDesktopDisplayMode.Proto_GetDesktopDisplayMode
+    Global pGetDisplayForWindow.Proto_GetDisplayForWindow
+    Global pCreateWindow.Proto_CreateWindow
+    Global pDestroyWindow.Proto_DestroyWindow
+    Global pGetWindows.Proto_GetWindows
+    Global pGetWindowID.Proto_GetWindowID
+    Global pGetWindowFromID.Proto_GetWindowFromID
+    Global pGetWindowTitle.Proto_GetWindowTitle
+    Global pSetWindowTitle.Proto_SetWindowTitle
+    Global pGetWindowSize.Proto_GetWindowSize
+    Global pSetWindowSize.Proto_SetWindowSize
+    Global pGetWindowSizeInPixels.Proto_GetWindowSizeInPixels
+    Global pGetWindowPosition.Proto_GetWindowPosition
+    Global pSetWindowPosition.Proto_SetWindowPosition
+    Global pGetWindowFlags.Proto_GetWindowFlags
+    Global pGetWindowDisplayScale.Proto_GetWindowDisplayScale
+    Global pShowWindow.Proto_ShowWindow
+    Global pHideWindow.Proto_HideWindow
+    Global pRaiseWindow.Proto_RaiseWindow
+    Global pMaximizeWindow.Proto_MaximizeWindow
+    Global pMinimizeWindow.Proto_MinimizeWindow
+    Global pRestoreWindow.Proto_RestoreWindow
+    Global pSetWindowResizable.Proto_SetWindowResizable
+    Global pSetWindowFullscreen.Proto_SetWindowFullscreen
+    Global pSetWindowBordered.Proto_SetWindowBordered
+    Global pGetWindowSurface.Proto_GetWindowSurface
+    Global pUpdateWindowSurface.Proto_UpdateWindowSurface
+    Global pDestroyWindowSurface.Proto_DestroyWindowSurface
+    Global pFillSurfaceRect.Proto_FillSurfaceRect
+    Global pMapSurfaceRGB.Proto_MapSurfaceRGB
+    Global pMapSurfaceRGBA.Proto_MapSurfaceRGBA
+
+    Global pGetNumRenderDrivers.Proto_GetNumRenderDrivers
+    Global pGetRenderDriver.Proto_GetRenderDriver
+    Global pCreateRenderer.Proto_CreateRenderer
+    Global pCreateWindowAndRenderer.Proto_CreateWindowAndRenderer
+    Global pCreateSoftwareRenderer.Proto_CreateSoftwareRenderer
+    Global pDestroyRenderer.Proto_DestroyRenderer
+    Global pGetRenderer.Proto_GetRenderer
+    Global pGetRenderWindow.Proto_GetRenderWindow
+    Global pGetRendererName.Proto_GetRendererName
+    Global pGetRendererProperties.Proto_GetRendererProperties
+    Global pFlushRenderer.Proto_FlushRenderer
+    Global pSetRenderDrawColor.Proto_SetRenderDrawColor
+    Global pGetRenderDrawColor.Proto_GetRenderDrawColor
+    Global pSetRenderDrawBlendMode.Proto_SetRenderDrawBlendMode
+    Global pGetRenderDrawBlendMode.Proto_GetRenderDrawBlendMode
+    Global pSetRenderVSync.Proto_SetRenderVSync
+    Global pGetRenderVSync.Proto_GetRenderVSync
+    Global pRenderClear.Proto_RenderClear
+    Global pRenderPresent.Proto_RenderPresent
+    Global pRenderPoint.Proto_RenderPoint
+    Global pRenderPoints.Proto_RenderPoints
+    Global pRenderLine.Proto_RenderLine
+    Global pRenderLines.Proto_RenderLines
+    Global pRenderRect.Proto_RenderRect
+    Global pRenderRects.Proto_RenderRects
+    Global pRenderFillRect.Proto_RenderFillRect
+    Global pRenderFillRects.Proto_RenderFillRects
+    Global pRenderDebugText.Proto_RenderDebugText
+    Global pSetRenderViewport.Proto_SetRenderViewport
+    Global pGetRenderViewport.Proto_GetRenderViewport
+    Global pRenderViewportSet.Proto_RenderViewportSet
+    Global pSetRenderClipRect.Proto_SetRenderClipRect
+    Global pGetRenderClipRect.Proto_GetRenderClipRect
+    Global pRenderClipEnabled.Proto_RenderClipEnabled
+    Global pSetRenderScale.Proto_SetRenderScale
+    Global pGetRenderScale.Proto_GetRenderScale
+    Global pSetRenderLogicalPresentation.Proto_SetRenderLogicalPresentation
+    Global pGetRenderLogicalPresentation.Proto_GetRenderLogicalPresentation
+    Global pGetRenderOutputSize.Proto_GetRenderOutputSize
+    Global pGetCurrentRenderOutputSize.Proto_GetCurrentRenderOutputSize
+    Global pRenderCoordinatesFromWindow.Proto_RenderCoordinatesFromWindow
+    Global pRenderCoordinatesToWindow.Proto_RenderCoordinatesToWindow
+    Global pConvertEventToRenderCoordinates.Proto_ConvertEventToRenderCoordinates
+    Global pSetRenderTarget.Proto_SetRenderTarget
+    Global pGetRenderTarget.Proto_GetRenderTarget
+    Global pRenderReadPixels.Proto_RenderReadPixels
+    Global pCreateTexture.Proto_CreateTexture
+    Global pCreateTextureFromSurface.Proto_CreateTextureFromSurface
+    Global pDestroyTexture.Proto_DestroyTexture
+    Global pGetTextureSize.Proto_GetTextureSize
+    Global pGetTextureProperties.Proto_GetTextureProperties
+    Global pGetRendererFromTexture.Proto_GetRendererFromTexture
+    Global pSetTextureBlendMode.Proto_SetTextureBlendMode
+    Global pGetTextureBlendMode.Proto_GetTextureBlendMode
+    Global pSetTextureAlphaMod.Proto_SetTextureAlphaMod
+    Global pGetTextureAlphaMod.Proto_GetTextureAlphaMod
+    Global pSetTextureColorMod.Proto_SetTextureColorMod
+    Global pGetTextureColorMod.Proto_GetTextureColorMod
+    Global pSetTextureScaleMode.Proto_SetTextureScaleMode
+    Global pGetTextureScaleMode.Proto_GetTextureScaleMode
+    Global pSetRenderTextureAddressMode.Proto_SetRenderTextureAddressMode
+    Global pGetRenderTextureAddressMode.Proto_GetRenderTextureAddressMode
+    Global pUpdateTexture.Proto_UpdateTexture
+    Global pLockTexture.Proto_LockTexture
+    Global pLockTextureToSurface.Proto_LockTextureToSurface
+    Global pUnlockTexture.Proto_UnlockTexture
+    Global pRenderTexture.Proto_RenderTexture
+    Global pRenderTextureRotated.Proto_RenderTextureRotated
+    Global pRenderTextureTiled.Proto_RenderTextureTiled
+    Global pRenderTextureAffine.Proto_RenderTextureAffine
+
+    Global pGetNumGPUDrivers.Proto_GetNumGPUDrivers
+    Global pGetGPUDriver.Proto_GetGPUDriver
+    Global pCreateGPUDevice.Proto_CreateGPUDevice
+    Global pCreateGPUDeviceWithProperties.Proto_CreateGPUDeviceWithProperties
+    Global pDestroyGPUDevice.Proto_DestroyGPUDevice
+    Global pGetGPUDeviceDriver.Proto_GetGPUDeviceDriver
+    Global pGetGPUDeviceProperties.Proto_GetGPUDeviceProperties
+    Global pGetGPUShaderFormats.Proto_GetGPUShaderFormats
+    Global pClaimWindowForGPUDevice.Proto_ClaimWindowForGPUDevice
+    Global pReleaseWindowFromGPUDevice.Proto_ReleaseWindowFromGPUDevice
+    Global pWindowSupportsGPUPresentMode.Proto_WindowSupportsGPUPresentMode
+    Global pWindowSupportsGPUSwapchainComposition.Proto_WindowSupportsGPUSwapchainComposition
+    Global pGetGPUSwapchainTextureFormat.Proto_GetGPUSwapchainTextureFormat
+    Global pSetGPUSwapchainParameters.Proto_SetGPUSwapchainParameters
+    Global pSetGPUAllowedFramesInFlight.Proto_SetGPUAllowedFramesInFlight
+    Global pWaitForGPUSwapchain.Proto_WaitForGPUSwapchain
+    Global pAcquireGPUCommandBuffer.Proto_AcquireGPUCommandBuffer
+    Global pAcquireGPUSwapchainTexture.Proto_AcquireGPUSwapchainTexture
+    Global pWaitAndAcquireGPUSwapchainTexture.Proto_WaitAndAcquireGPUSwapchainTexture
+    Global pSubmitGPUCommandBuffer.Proto_SubmitGPUCommandBuffer
+    Global pSubmitGPUCommandBufferAndAcquireFence.Proto_SubmitGPUCommandBufferAndAcquireFence
+    Global pCancelGPUCommandBuffer.Proto_CancelGPUCommandBuffer
+    Global pBeginGPURenderPass.Proto_BeginGPURenderPass
+    Global pEndGPURenderPass.Proto_EndGPURenderPass
+    Global pSetGPUViewport.Proto_SetGPUViewport
+    Global pSetGPUScissor.Proto_SetGPUScissor
+    Global pWaitForGPUFences.Proto_WaitForGPUFences
+    Global pQueryGPUFence.Proto_QueryGPUFence
+    Global pReleaseGPUFence.Proto_ReleaseGPUFence
+    Global pWaitForGPUIdle.Proto_WaitForGPUIdle
+    Global pGetGPUTextureFormatFromPixelFormat.Proto_GetGPUTextureFormatFromPixelFormat
+    Global pGetPixelFormatFromGPUTextureFormat.Proto_GetPixelFormatFromGPUTextureFormat
+
+    Global pCreateGPUShader.Proto_CreateGPUShader
+    Global pReleaseGPUShader.Proto_ReleaseGPUShader
+    Global pCreateGPUGraphicsPipeline.Proto_CreateGPUGraphicsPipeline
+    Global pReleaseGPUGraphicsPipeline.Proto_ReleaseGPUGraphicsPipeline
+    Global pCreateGPUBuffer.Proto_CreateGPUBuffer
+    Global pReleaseGPUBuffer.Proto_ReleaseGPUBuffer
+    Global pSetGPUBufferName.Proto_SetGPUBufferName
+    Global pCreateGPUTransferBuffer.Proto_CreateGPUTransferBuffer
+    Global pReleaseGPUTransferBuffer.Proto_ReleaseGPUTransferBuffer
+    Global pMapGPUTransferBuffer.Proto_MapGPUTransferBuffer
+    Global pUnmapGPUTransferBuffer.Proto_UnmapGPUTransferBuffer
+    Global pBeginGPUCopyPass.Proto_BeginGPUCopyPass
+    Global pEndGPUCopyPass.Proto_EndGPUCopyPass
+    Global pUploadToGPUBuffer.Proto_UploadToGPUBuffer
+    Global pBindGPUGraphicsPipeline.Proto_BindGPUGraphicsPipeline
+    Global pBindGPUVertexBuffers.Proto_BindGPUVertexBuffers
+    Global pDrawGPUPrimitives.Proto_DrawGPUPrimitives
+
+    Global pCreateGPUTexture.Proto_CreateGPUTexture
+    Global pReleaseGPUTexture.Proto_ReleaseGPUTexture
+    Global pSetGPUTextureName.Proto_SetGPUTextureName
+    Global pCalculateGPUTextureFormatSize.Proto_CalculateGPUTextureFormatSize
+    Global pCreateGPUSampler.Proto_CreateGPUSampler
+    Global pReleaseGPUSampler.Proto_ReleaseGPUSampler
+    Global pUploadToGPUTexture.Proto_UploadToGPUTexture
+    Global pDownloadFromGPUTexture.Proto_DownloadFromGPUTexture
+    Global pBlitGPUTexture.Proto_BlitGPUTexture
+    Global pGenerateMipmapsForGPUTexture.Proto_GenerateMipmapsForGPUTexture
+    Global pBindGPUVertexSamplers.Proto_BindGPUVertexSamplers
+    Global pBindGPUFragmentSamplers.Proto_BindGPUFragmentSamplers
+    Global pBindGPUVertexStorageBuffers.Proto_BindGPUVertexStorageBuffers
+    Global pBindGPUFragmentStorageBuffers.Proto_BindGPUFragmentStorageBuffers
+    Global pBindGPUVertexStorageTextures.Proto_BindGPUVertexStorageTextures
+    Global pBindGPUFragmentStorageTextures.Proto_BindGPUFragmentStorageTextures
+    Global pBindGPUIndexBuffer.Proto_BindGPUIndexBuffer
+    Global pDrawGPUIndexedPrimitives.Proto_DrawGPUIndexedPrimitives
+
+    Global pPushGPUVertexUniformData.Proto_PushGPUVertexUniformData
+    Global pPushGPUFragmentUniformData.Proto_PushGPUFragmentUniformData
+    Global pPushGPUComputeUniformData.Proto_PushGPUComputeUniformData
+    Global pCreateGPUComputePipeline.Proto_CreateGPUComputePipeline
+    Global pReleaseGPUComputePipeline.Proto_ReleaseGPUComputePipeline
+    Global pBeginGPUComputePass.Proto_BeginGPUComputePass
+    Global pEndGPUComputePass.Proto_EndGPUComputePass
+    Global pBindGPUComputePipeline.Proto_BindGPUComputePipeline
+    Global pDispatchGPUCompute.Proto_DispatchGPUCompute
+    Global pDispatchGPUComputeIndirect.Proto_DispatchGPUComputeIndirect
+    Global pBindGPUComputeStorageBuffers.Proto_BindGPUComputeStorageBuffers
+    Global pBindGPUComputeStorageTextures.Proto_BindGPUComputeStorageTextures
     ;}
 
 
@@ -3294,6 +4749,201 @@ Module SDL3
         pGetSensorData                     = GetFunction(Library, "SDL_GetSensorData")
         pCloseSensor                       = GetFunction(Library, "SDL_CloseSensor")
         pUpdateSensors                     = GetFunction(Library, "SDL_UpdateSensors")
+
+        pGetNumVideoDrivers                = GetFunction(Library, "SDL_GetNumVideoDrivers")
+        pGetVideoDriver                    = GetFunction(Library, "SDL_GetVideoDriver")
+        pGetCurrentVideoDriver             = GetFunction(Library, "SDL_GetCurrentVideoDriver")
+        pGetDisplays                       = GetFunction(Library, "SDL_GetDisplays")
+        pGetPrimaryDisplay                 = GetFunction(Library, "SDL_GetPrimaryDisplay")
+        pGetDisplayName                    = GetFunction(Library, "SDL_GetDisplayName")
+        pGetDisplayBounds                  = GetFunction(Library, "SDL_GetDisplayBounds")
+        pGetDisplayUsableBounds            = GetFunction(Library, "SDL_GetDisplayUsableBounds")
+        pGetCurrentDisplayMode             = GetFunction(Library, "SDL_GetCurrentDisplayMode")
+        pGetDesktopDisplayMode             = GetFunction(Library, "SDL_GetDesktopDisplayMode")
+        pGetDisplayForWindow               = GetFunction(Library, "SDL_GetDisplayForWindow")
+        pCreateWindow                      = GetFunction(Library, "SDL_CreateWindow")
+        pDestroyWindow                     = GetFunction(Library, "SDL_DestroyWindow")
+        pGetWindows                        = GetFunction(Library, "SDL_GetWindows")
+        pGetWindowID                       = GetFunction(Library, "SDL_GetWindowID")
+        pGetWindowFromID                   = GetFunction(Library, "SDL_GetWindowFromID")
+        pGetWindowTitle                    = GetFunction(Library, "SDL_GetWindowTitle")
+        pSetWindowTitle                    = GetFunction(Library, "SDL_SetWindowTitle")
+        pGetWindowSize                     = GetFunction(Library, "SDL_GetWindowSize")
+        pSetWindowSize                     = GetFunction(Library, "SDL_SetWindowSize")
+        pGetWindowSizeInPixels             = GetFunction(Library, "SDL_GetWindowSizeInPixels")
+        pGetWindowPosition                 = GetFunction(Library, "SDL_GetWindowPosition")
+        pSetWindowPosition                 = GetFunction(Library, "SDL_SetWindowPosition")
+        pGetWindowFlags                    = GetFunction(Library, "SDL_GetWindowFlags")
+        pGetWindowDisplayScale             = GetFunction(Library, "SDL_GetWindowDisplayScale")
+        pShowWindow                        = GetFunction(Library, "SDL_ShowWindow")
+        pHideWindow                        = GetFunction(Library, "SDL_HideWindow")
+        pRaiseWindow                       = GetFunction(Library, "SDL_RaiseWindow")
+        pMaximizeWindow                    = GetFunction(Library, "SDL_MaximizeWindow")
+        pMinimizeWindow                    = GetFunction(Library, "SDL_MinimizeWindow")
+        pRestoreWindow                     = GetFunction(Library, "SDL_RestoreWindow")
+        pSetWindowResizable                = GetFunction(Library, "SDL_SetWindowResizable")
+        pSetWindowFullscreen               = GetFunction(Library, "SDL_SetWindowFullscreen")
+        pSetWindowBordered                 = GetFunction(Library, "SDL_SetWindowBordered")
+        pGetWindowSurface                  = GetFunction(Library, "SDL_GetWindowSurface")
+        pUpdateWindowSurface               = GetFunction(Library, "SDL_UpdateWindowSurface")
+        pDestroyWindowSurface              = GetFunction(Library, "SDL_DestroyWindowSurface")
+        pFillSurfaceRect                   = GetFunction(Library, "SDL_FillSurfaceRect")
+        pMapSurfaceRGB                     = GetFunction(Library, "SDL_MapSurfaceRGB")
+        pMapSurfaceRGBA                    = GetFunction(Library, "SDL_MapSurfaceRGBA")
+
+        pGetNumRenderDrivers               = GetFunction(Library, "SDL_GetNumRenderDrivers")
+        pGetRenderDriver                   = GetFunction(Library, "SDL_GetRenderDriver")
+        pCreateRenderer                    = GetFunction(Library, "SDL_CreateRenderer")
+        pCreateWindowAndRenderer           = GetFunction(Library, "SDL_CreateWindowAndRenderer")
+        pCreateSoftwareRenderer            = GetFunction(Library, "SDL_CreateSoftwareRenderer")
+        pDestroyRenderer                   = GetFunction(Library, "SDL_DestroyRenderer")
+        pGetRenderer                       = GetFunction(Library, "SDL_GetRenderer")
+        pGetRenderWindow                   = GetFunction(Library, "SDL_GetRenderWindow")
+        pGetRendererName                   = GetFunction(Library, "SDL_GetRendererName")
+        pGetRendererProperties             = GetFunction(Library, "SDL_GetRendererProperties")
+        pFlushRenderer                     = GetFunction(Library, "SDL_FlushRenderer")
+        pSetRenderDrawColor                = GetFunction(Library, "SDL_SetRenderDrawColor")
+        pGetRenderDrawColor                = GetFunction(Library, "SDL_GetRenderDrawColor")
+        pSetRenderDrawBlendMode            = GetFunction(Library, "SDL_SetRenderDrawBlendMode")
+        pGetRenderDrawBlendMode            = GetFunction(Library, "SDL_GetRenderDrawBlendMode")
+        pSetRenderVSync                    = GetFunction(Library, "SDL_SetRenderVSync")
+        pGetRenderVSync                    = GetFunction(Library, "SDL_GetRenderVSync")
+        pRenderClear                       = GetFunction(Library, "SDL_RenderClear")
+        pRenderPresent                     = GetFunction(Library, "SDL_RenderPresent")
+        pRenderPoint                       = GetFunction(Library, "SDL_RenderPoint")
+        pRenderPoints                      = GetFunction(Library, "SDL_RenderPoints")
+        pRenderLine                        = GetFunction(Library, "SDL_RenderLine")
+        pRenderLines                       = GetFunction(Library, "SDL_RenderLines")
+        pRenderRect                        = GetFunction(Library, "SDL_RenderRect")
+        pRenderRects                       = GetFunction(Library, "SDL_RenderRects")
+        pRenderFillRect                    = GetFunction(Library, "SDL_RenderFillRect")
+        pRenderFillRects                   = GetFunction(Library, "SDL_RenderFillRects")
+        pRenderDebugText                   = GetFunction(Library, "SDL_RenderDebugText")
+        pSetRenderViewport                 = GetFunction(Library, "SDL_SetRenderViewport")
+        pGetRenderViewport                 = GetFunction(Library, "SDL_GetRenderViewport")
+        pRenderViewportSet                 = GetFunction(Library, "SDL_RenderViewportSet")
+        pSetRenderClipRect                 = GetFunction(Library, "SDL_SetRenderClipRect")
+        pGetRenderClipRect                 = GetFunction(Library, "SDL_GetRenderClipRect")
+        pRenderClipEnabled                 = GetFunction(Library, "SDL_RenderClipEnabled")
+        pSetRenderScale                    = GetFunction(Library, "SDL_SetRenderScale")
+        pGetRenderScale                    = GetFunction(Library, "SDL_GetRenderScale")
+        pSetRenderLogicalPresentation      = GetFunction(Library, "SDL_SetRenderLogicalPresentation")
+        pGetRenderLogicalPresentation      = GetFunction(Library, "SDL_GetRenderLogicalPresentation")
+        pGetRenderOutputSize               = GetFunction(Library, "SDL_GetRenderOutputSize")
+        pGetCurrentRenderOutputSize        = GetFunction(Library, "SDL_GetCurrentRenderOutputSize")
+        pRenderCoordinatesFromWindow       = GetFunction(Library, "SDL_RenderCoordinatesFromWindow")
+        pRenderCoordinatesToWindow         = GetFunction(Library, "SDL_RenderCoordinatesToWindow")
+        pConvertEventToRenderCoordinates   = GetFunction(Library, "SDL_ConvertEventToRenderCoordinates")
+        pSetRenderTarget                   = GetFunction(Library, "SDL_SetRenderTarget")
+        pGetRenderTarget                   = GetFunction(Library, "SDL_GetRenderTarget")
+        pRenderReadPixels                  = GetFunction(Library, "SDL_RenderReadPixels")
+        pCreateTexture                     = GetFunction(Library, "SDL_CreateTexture")
+        pCreateTextureFromSurface          = GetFunction(Library, "SDL_CreateTextureFromSurface")
+        pDestroyTexture                    = GetFunction(Library, "SDL_DestroyTexture")
+        pGetTextureSize                    = GetFunction(Library, "SDL_GetTextureSize")
+        pGetTextureProperties              = GetFunction(Library, "SDL_GetTextureProperties")
+        pGetRendererFromTexture            = GetFunction(Library, "SDL_GetRendererFromTexture")
+        pSetTextureBlendMode               = GetFunction(Library, "SDL_SetTextureBlendMode")
+        pGetTextureBlendMode               = GetFunction(Library, "SDL_GetTextureBlendMode")
+        pSetTextureAlphaMod                = GetFunction(Library, "SDL_SetTextureAlphaMod")
+        pGetTextureAlphaMod                = GetFunction(Library, "SDL_GetTextureAlphaMod")
+        pSetTextureColorMod                = GetFunction(Library, "SDL_SetTextureColorMod")
+        pGetTextureColorMod                = GetFunction(Library, "SDL_GetTextureColorMod")
+        pSetTextureScaleMode               = GetFunction(Library, "SDL_SetTextureScaleMode")
+        pGetTextureScaleMode               = GetFunction(Library, "SDL_GetTextureScaleMode")
+        pSetRenderTextureAddressMode       = GetFunction(Library, "SDL_SetRenderTextureAddressMode")
+        pGetRenderTextureAddressMode       = GetFunction(Library, "SDL_GetRenderTextureAddressMode")
+        pUpdateTexture                     = GetFunction(Library, "SDL_UpdateTexture")
+        pLockTexture                       = GetFunction(Library, "SDL_LockTexture")
+        pLockTextureToSurface              = GetFunction(Library, "SDL_LockTextureToSurface")
+        pUnlockTexture                     = GetFunction(Library, "SDL_UnlockTexture")
+        pRenderTexture                     = GetFunction(Library, "SDL_RenderTexture")
+        pRenderTextureRotated              = GetFunction(Library, "SDL_RenderTextureRotated")
+        pRenderTextureTiled                = GetFunction(Library, "SDL_RenderTextureTiled")
+        pRenderTextureAffine               = GetFunction(Library, "SDL_RenderTextureAffine")
+
+        pGetNumGPUDrivers                       = GetFunction(Library, "SDL_GetNumGPUDrivers")
+        pGetGPUDriver                           = GetFunction(Library, "SDL_GetGPUDriver")
+        pCreateGPUDevice                        = GetFunction(Library, "SDL_CreateGPUDevice")
+        pCreateGPUDeviceWithProperties          = GetFunction(Library, "SDL_CreateGPUDeviceWithProperties")
+        pDestroyGPUDevice                       = GetFunction(Library, "SDL_DestroyGPUDevice")
+        pGetGPUDeviceDriver                     = GetFunction(Library, "SDL_GetGPUDeviceDriver")
+        pGetGPUDeviceProperties                 = GetFunction(Library, "SDL_GetGPUDeviceProperties")
+        pGetGPUShaderFormats                    = GetFunction(Library, "SDL_GetGPUShaderFormats")
+        pClaimWindowForGPUDevice                = GetFunction(Library, "SDL_ClaimWindowForGPUDevice")
+        pReleaseWindowFromGPUDevice             = GetFunction(Library, "SDL_ReleaseWindowFromGPUDevice")
+        pWindowSupportsGPUPresentMode           = GetFunction(Library, "SDL_WindowSupportsGPUPresentMode")
+        pWindowSupportsGPUSwapchainComposition  = GetFunction(Library, "SDL_WindowSupportsGPUSwapchainComposition")
+        pGetGPUSwapchainTextureFormat           = GetFunction(Library, "SDL_GetGPUSwapchainTextureFormat")
+        pSetGPUSwapchainParameters              = GetFunction(Library, "SDL_SetGPUSwapchainParameters")
+        pSetGPUAllowedFramesInFlight            = GetFunction(Library, "SDL_SetGPUAllowedFramesInFlight")
+        pWaitForGPUSwapchain                    = GetFunction(Library, "SDL_WaitForGPUSwapchain")
+        pAcquireGPUCommandBuffer                = GetFunction(Library, "SDL_AcquireGPUCommandBuffer")
+        pAcquireGPUSwapchainTexture             = GetFunction(Library, "SDL_AcquireGPUSwapchainTexture")
+        pWaitAndAcquireGPUSwapchainTexture      = GetFunction(Library, "SDL_WaitAndAcquireGPUSwapchainTexture")
+        pSubmitGPUCommandBuffer                 = GetFunction(Library, "SDL_SubmitGPUCommandBuffer")
+        pSubmitGPUCommandBufferAndAcquireFence  = GetFunction(Library, "SDL_SubmitGPUCommandBufferAndAcquireFence")
+        pCancelGPUCommandBuffer                 = GetFunction(Library, "SDL_CancelGPUCommandBuffer")
+        pBeginGPURenderPass                     = GetFunction(Library, "SDL_BeginGPURenderPass")
+        pEndGPURenderPass                       = GetFunction(Library, "SDL_EndGPURenderPass")
+        pSetGPUViewport                         = GetFunction(Library, "SDL_SetGPUViewport")
+        pSetGPUScissor                          = GetFunction(Library, "SDL_SetGPUScissor")
+        pWaitForGPUFences                       = GetFunction(Library, "SDL_WaitForGPUFences")
+        pQueryGPUFence                          = GetFunction(Library, "SDL_QueryGPUFence")
+        pReleaseGPUFence                        = GetFunction(Library, "SDL_ReleaseGPUFence")
+        pWaitForGPUIdle                         = GetFunction(Library, "SDL_WaitForGPUIdle")
+        pGetGPUTextureFormatFromPixelFormat     = GetFunction(Library, "SDL_GetGPUTextureFormatFromPixelFormat")
+        pGetPixelFormatFromGPUTextureFormat     = GetFunction(Library, "SDL_GetPixelFormatFromGPUTextureFormat")
+
+        pCreateGPUShader                        = GetFunction(Library, "SDL_CreateGPUShader")
+        pReleaseGPUShader                       = GetFunction(Library, "SDL_ReleaseGPUShader")
+        pCreateGPUGraphicsPipeline              = GetFunction(Library, "SDL_CreateGPUGraphicsPipeline")
+        pReleaseGPUGraphicsPipeline             = GetFunction(Library, "SDL_ReleaseGPUGraphicsPipeline")
+        pCreateGPUBuffer                        = GetFunction(Library, "SDL_CreateGPUBuffer")
+        pReleaseGPUBuffer                       = GetFunction(Library, "SDL_ReleaseGPUBuffer")
+        pSetGPUBufferName                       = GetFunction(Library, "SDL_SetGPUBufferName")
+        pCreateGPUTransferBuffer                = GetFunction(Library, "SDL_CreateGPUTransferBuffer")
+        pReleaseGPUTransferBuffer               = GetFunction(Library, "SDL_ReleaseGPUTransferBuffer")
+        pMapGPUTransferBuffer                   = GetFunction(Library, "SDL_MapGPUTransferBuffer")
+        pUnmapGPUTransferBuffer                 = GetFunction(Library, "SDL_UnmapGPUTransferBuffer")
+        pBeginGPUCopyPass                       = GetFunction(Library, "SDL_BeginGPUCopyPass")
+        pEndGPUCopyPass                         = GetFunction(Library, "SDL_EndGPUCopyPass")
+        pUploadToGPUBuffer                      = GetFunction(Library, "SDL_UploadToGPUBuffer")
+        pBindGPUGraphicsPipeline                = GetFunction(Library, "SDL_BindGPUGraphicsPipeline")
+        pBindGPUVertexBuffers                   = GetFunction(Library, "SDL_BindGPUVertexBuffers")
+        pDrawGPUPrimitives                      = GetFunction(Library, "SDL_DrawGPUPrimitives")
+
+        pCreateGPUTexture                       = GetFunction(Library, "SDL_CreateGPUTexture")
+        pReleaseGPUTexture                      = GetFunction(Library, "SDL_ReleaseGPUTexture")
+        pSetGPUTextureName                      = GetFunction(Library, "SDL_SetGPUTextureName")
+        pCalculateGPUTextureFormatSize          = GetFunction(Library, "SDL_CalculateGPUTextureFormatSize")
+        pCreateGPUSampler                       = GetFunction(Library, "SDL_CreateGPUSampler")
+        pReleaseGPUSampler                      = GetFunction(Library, "SDL_ReleaseGPUSampler")
+        pUploadToGPUTexture                     = GetFunction(Library, "SDL_UploadToGPUTexture")
+        pDownloadFromGPUTexture                 = GetFunction(Library, "SDL_DownloadFromGPUTexture")
+        pBlitGPUTexture                         = GetFunction(Library, "SDL_BlitGPUTexture")
+        pGenerateMipmapsForGPUTexture           = GetFunction(Library, "SDL_GenerateMipmapsForGPUTexture")
+        pBindGPUVertexSamplers                  = GetFunction(Library, "SDL_BindGPUVertexSamplers")
+        pBindGPUFragmentSamplers                = GetFunction(Library, "SDL_BindGPUFragmentSamplers")
+        pBindGPUVertexStorageBuffers            = GetFunction(Library, "SDL_BindGPUVertexStorageBuffers")
+        pBindGPUFragmentStorageBuffers          = GetFunction(Library, "SDL_BindGPUFragmentStorageBuffers")
+        pBindGPUVertexStorageTextures           = GetFunction(Library, "SDL_BindGPUVertexStorageTextures")
+        pBindGPUFragmentStorageTextures         = GetFunction(Library, "SDL_BindGPUFragmentStorageTextures")
+        pBindGPUIndexBuffer                     = GetFunction(Library, "SDL_BindGPUIndexBuffer")
+        pDrawGPUIndexedPrimitives               = GetFunction(Library, "SDL_DrawGPUIndexedPrimitives")
+
+        pPushGPUVertexUniformData               = GetFunction(Library, "SDL_PushGPUVertexUniformData")
+        pPushGPUFragmentUniformData             = GetFunction(Library, "SDL_PushGPUFragmentUniformData")
+        pPushGPUComputeUniformData              = GetFunction(Library, "SDL_PushGPUComputeUniformData")
+        pCreateGPUComputePipeline               = GetFunction(Library, "SDL_CreateGPUComputePipeline")
+        pReleaseGPUComputePipeline              = GetFunction(Library, "SDL_ReleaseGPUComputePipeline")
+        pBeginGPUComputePass                    = GetFunction(Library, "SDL_BeginGPUComputePass")
+        pEndGPUComputePass                      = GetFunction(Library, "SDL_EndGPUComputePass")
+        pBindGPUComputePipeline                 = GetFunction(Library, "SDL_BindGPUComputePipeline")
+        pDispatchGPUCompute                     = GetFunction(Library, "SDL_DispatchGPUCompute")
+        pDispatchGPUComputeIndirect             = GetFunction(Library, "SDL_DispatchGPUComputeIndirect")
+        pBindGPUComputeStorageBuffers           = GetFunction(Library, "SDL_BindGPUComputeStorageBuffers")
+        pBindGPUComputeStorageTextures          = GetFunction(Library, "SDL_BindGPUComputeStorageTextures")
 
         ; Required entry points: bail if the DLL doesn't expose them.
         If Not pGetVersion Or Not pGetError
@@ -4648,6 +6298,812 @@ Module SDL3
 
     Procedure UpdateSensors()
         pUpdateSensors()
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Video (Phase 1)
+    Procedure.l GetNumVideoDrivers()
+        ProcedureReturn pGetNumVideoDrivers()
+    EndProcedure
+
+    Procedure.s GetVideoDriver(Index.l)
+        Protected *Cstr = pGetVideoDriver(Index)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.s GetCurrentVideoDriver()
+        Protected *Cstr = pGetCurrentVideoDriver()
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.i GetDisplays(*OutCount)
+        ProcedureReturn pGetDisplays(*OutCount)
+    EndProcedure
+
+    Procedure.l GetPrimaryDisplay()
+        ProcedureReturn pGetPrimaryDisplay()
+    EndProcedure
+
+    Procedure.s GetDisplayName(DisplayID.l)
+        Protected *Cstr = pGetDisplayName(DisplayID)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.b GetDisplayBounds(DisplayID.l, *OutRect.SDL_Rect)
+        ProcedureReturn pGetDisplayBounds(DisplayID, *OutRect)
+    EndProcedure
+
+    Procedure.b GetDisplayUsableBounds(DisplayID.l, *OutRect.SDL_Rect)
+        ProcedureReturn pGetDisplayUsableBounds(DisplayID, *OutRect)
+    EndProcedure
+
+    Procedure.i GetCurrentDisplayMode(DisplayID.l)
+        ProcedureReturn pGetCurrentDisplayMode(DisplayID)
+    EndProcedure
+
+    Procedure.i GetDesktopDisplayMode(DisplayID.l)
+        ProcedureReturn pGetDesktopDisplayMode(DisplayID)
+    EndProcedure
+
+    Procedure.l GetDisplayForWindow(*Window)
+        ProcedureReturn pGetDisplayForWindow(*Window)
+    EndProcedure
+
+    Procedure.i CreateWindow(Title.s, W.l, H.l, Flags.q)
+        ProcedureReturn pCreateWindow(Title, W, H, Flags)
+    EndProcedure
+
+    Procedure DestroyWindow(*Window)
+        pDestroyWindow(*Window)
+    EndProcedure
+
+    Procedure.i GetWindows(*OutCount)
+        ProcedureReturn pGetWindows(*OutCount)
+    EndProcedure
+
+    Procedure.l GetWindowID(*Window)
+        ProcedureReturn pGetWindowID(*Window)
+    EndProcedure
+
+    Procedure.i GetWindowFromID(WindowID.l)
+        ProcedureReturn pGetWindowFromID(WindowID)
+    EndProcedure
+
+    Procedure.s WindowGetTitle(*Window)
+        Protected *Cstr = pGetWindowTitle(*Window)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.b WindowSetTitle(*Window, Title.s)
+        ProcedureReturn pSetWindowTitle(*Window, Title)
+    EndProcedure
+
+    Procedure.b GetWindowSize(*Window, *OutW, *OutH)
+        ProcedureReturn pGetWindowSize(*Window, *OutW, *OutH)
+    EndProcedure
+
+    Procedure.b SetWindowSize(*Window, W.l, H.l)
+        ProcedureReturn pSetWindowSize(*Window, W, H)
+    EndProcedure
+
+    Procedure.b GetWindowSizeInPixels(*Window, *OutW, *OutH)
+        ProcedureReturn pGetWindowSizeInPixels(*Window, *OutW, *OutH)
+    EndProcedure
+
+    Procedure.b GetWindowPosition(*Window, *OutX, *OutY)
+        ProcedureReturn pGetWindowPosition(*Window, *OutX, *OutY)
+    EndProcedure
+
+    Procedure.b SetWindowPosition(*Window, X.l, Y.l)
+        ProcedureReturn pSetWindowPosition(*Window, X, Y)
+    EndProcedure
+
+    Procedure.q GetWindowFlags(*Window)
+        ProcedureReturn pGetWindowFlags(*Window)
+    EndProcedure
+
+    Procedure.f GetWindowDisplayScale(*Window)
+        ProcedureReturn pGetWindowDisplayScale(*Window)
+    EndProcedure
+
+    Procedure.b ShowWindow(*Window)
+        ProcedureReturn pShowWindow(*Window)
+    EndProcedure
+
+    Procedure.b WindowHide(*Window)
+        ProcedureReturn pHideWindow(*Window)
+    EndProcedure
+
+    Procedure.b RaiseWindow(*Window)
+        ProcedureReturn pRaiseWindow(*Window)
+    EndProcedure
+
+    Procedure.b MaximizeWindow(*Window)
+        ProcedureReturn pMaximizeWindow(*Window)
+    EndProcedure
+
+    Procedure.b MinimizeWindow(*Window)
+        ProcedureReturn pMinimizeWindow(*Window)
+    EndProcedure
+
+    Procedure.b RestoreWindow(*Window)
+        ProcedureReturn pRestoreWindow(*Window)
+    EndProcedure
+
+    Procedure.b SetWindowResizable(*Window, Resizable.b)
+        ProcedureReturn pSetWindowResizable(*Window, Resizable)
+    EndProcedure
+
+    Procedure.b SetWindowFullscreen(*Window, Fullscreen.b)
+        ProcedureReturn pSetWindowFullscreen(*Window, Fullscreen)
+    EndProcedure
+
+    Procedure.b SetWindowBordered(*Window, Bordered.b)
+        ProcedureReturn pSetWindowBordered(*Window, Bordered)
+    EndProcedure
+
+    Procedure.i GetWindowSurface(*Window)
+        ProcedureReturn pGetWindowSurface(*Window)
+    EndProcedure
+
+    Procedure.b UpdateWindowSurface(*Window)
+        ProcedureReturn pUpdateWindowSurface(*Window)
+    EndProcedure
+
+    Procedure.b DestroyWindowSurface(*Window)
+        ProcedureReturn pDestroyWindowSurface(*Window)
+    EndProcedure
+
+    Procedure.b FillSurfaceRect(*Surface, *Rect.SDL_Rect, MappedColor.l)
+        ProcedureReturn pFillSurfaceRect(*Surface, *Rect, MappedColor)
+    EndProcedure
+
+    Procedure.l MapSurfaceRGB(*Surface, R.b, G.b, B.b)
+        ProcedureReturn pMapSurfaceRGB(*Surface, R, G, B)
+    EndProcedure
+
+    Procedure.l MapSurfaceRGBA(*Surface, R.b, G.b, B.b, A.b)
+        ProcedureReturn pMapSurfaceRGBA(*Surface, R, G, B, A)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Renderer (Phase 2)
+    Procedure.l GetNumRenderDrivers()
+        ProcedureReturn pGetNumRenderDrivers()
+    EndProcedure
+
+    Procedure.s GetRenderDriver(Index.l)
+        Protected *Cstr = pGetRenderDriver(Index)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.i CreateRenderer(*Window, Name.s)
+        If Len(Name) = 0
+            ProcedureReturn pCreateRenderer(*Window, 0)
+        EndIf
+        Protected ByteCount.l = StringByteLength(Name, #PB_UTF8) + 1
+        Protected *Buf = AllocateMemory(ByteCount)
+        PokeS(*Buf, Name, ByteCount, #PB_UTF8)
+        Protected.i Result = pCreateRenderer(*Window, *Buf)
+        FreeMemory(*Buf)
+        ProcedureReturn Result
+    EndProcedure
+
+    Procedure.b CreateWindowAndRenderer(Title.s, W.l, H.l, WindowFlags.q, *OutWindow, *OutRenderer)
+        ProcedureReturn pCreateWindowAndRenderer(Title, W, H, WindowFlags, *OutWindow, *OutRenderer)
+    EndProcedure
+
+    Procedure.i CreateSoftwareRenderer(*Surface)
+        ProcedureReturn pCreateSoftwareRenderer(*Surface)
+    EndProcedure
+
+    Procedure DestroyRenderer(*Renderer)
+        pDestroyRenderer(*Renderer)
+    EndProcedure
+
+    Procedure.i GetRenderer(*Window)
+        ProcedureReturn pGetRenderer(*Window)
+    EndProcedure
+
+    Procedure.i GetRenderWindow(*Renderer)
+        ProcedureReturn pGetRenderWindow(*Renderer)
+    EndProcedure
+
+    Procedure.s GetRendererName(*Renderer)
+        Protected *Cstr = pGetRendererName(*Renderer)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.l GetRendererProperties(*Renderer)
+        ProcedureReturn pGetRendererProperties(*Renderer)
+    EndProcedure
+
+    Procedure.b FlushRenderer(*Renderer)
+        ProcedureReturn pFlushRenderer(*Renderer)
+    EndProcedure
+
+    Procedure.b SetRenderDrawColor(*Renderer, R.b, G.b, B.b, A.b)
+        ProcedureReturn pSetRenderDrawColor(*Renderer, R, G, B, A)
+    EndProcedure
+
+    Procedure.b GetRenderDrawColor(*Renderer, *OutR, *OutG, *OutB, *OutA)
+        ProcedureReturn pGetRenderDrawColor(*Renderer, *OutR, *OutG, *OutB, *OutA)
+    EndProcedure
+
+    Procedure.b SetRenderDrawBlendMode(*Renderer, BlendMode.l)
+        ProcedureReturn pSetRenderDrawBlendMode(*Renderer, BlendMode)
+    EndProcedure
+
+    Procedure.b GetRenderDrawBlendMode(*Renderer, *OutBlendMode)
+        ProcedureReturn pGetRenderDrawBlendMode(*Renderer, *OutBlendMode)
+    EndProcedure
+
+    Procedure.b SetRenderVSync(*Renderer, VSync.l)
+        ProcedureReturn pSetRenderVSync(*Renderer, VSync)
+    EndProcedure
+
+    Procedure.b GetRenderVSync(*Renderer, *OutVSync)
+        ProcedureReturn pGetRenderVSync(*Renderer, *OutVSync)
+    EndProcedure
+
+    Procedure.b RenderClear(*Renderer)
+        ProcedureReturn pRenderClear(*Renderer)
+    EndProcedure
+
+    Procedure.b RenderPresent(*Renderer)
+        ProcedureReturn pRenderPresent(*Renderer)
+    EndProcedure
+
+    Procedure.b RenderPoint(*Renderer, X.f, Y.f)
+        ProcedureReturn pRenderPoint(*Renderer, X, Y)
+    EndProcedure
+
+    Procedure.b RenderPoints(*Renderer, *Points.SDL_FPoint, Count.l)
+        ProcedureReturn pRenderPoints(*Renderer, *Points, Count)
+    EndProcedure
+
+    Procedure.b RenderLine(*Renderer, X1.f, Y1.f, X2.f, Y2.f)
+        ProcedureReturn pRenderLine(*Renderer, X1, Y1, X2, Y2)
+    EndProcedure
+
+    Procedure.b RenderLines(*Renderer, *Points.SDL_FPoint, Count.l)
+        ProcedureReturn pRenderLines(*Renderer, *Points, Count)
+    EndProcedure
+
+    Procedure.b RenderRect(*Renderer, *Rect.SDL_FRect)
+        ProcedureReturn pRenderRect(*Renderer, *Rect)
+    EndProcedure
+
+    Procedure.b RenderRects(*Renderer, *Rects.SDL_FRect, Count.l)
+        ProcedureReturn pRenderRects(*Renderer, *Rects, Count)
+    EndProcedure
+
+    Procedure.b RenderFillRect(*Renderer, *Rect.SDL_FRect)
+        ProcedureReturn pRenderFillRect(*Renderer, *Rect)
+    EndProcedure
+
+    Procedure.b RenderFillRects(*Renderer, *Rects.SDL_FRect, Count.l)
+        ProcedureReturn pRenderFillRects(*Renderer, *Rects, Count)
+    EndProcedure
+
+    Procedure.b RenderDebugText(*Renderer, X.f, Y.f, Str.s)
+        ProcedureReturn pRenderDebugText(*Renderer, X, Y, Str)
+    EndProcedure
+
+    Procedure.b SetRenderViewport(*Renderer, *Rect.SDL_Rect)
+        ProcedureReturn pSetRenderViewport(*Renderer, *Rect)
+    EndProcedure
+
+    Procedure.b GetRenderViewport(*Renderer, *OutRect.SDL_Rect)
+        ProcedureReturn pGetRenderViewport(*Renderer, *OutRect)
+    EndProcedure
+
+    Procedure.b RenderViewportSet(*Renderer)
+        ProcedureReturn pRenderViewportSet(*Renderer)
+    EndProcedure
+
+    Procedure.b SetRenderClipRect(*Renderer, *Rect.SDL_Rect)
+        ProcedureReturn pSetRenderClipRect(*Renderer, *Rect)
+    EndProcedure
+
+    Procedure.b GetRenderClipRect(*Renderer, *OutRect.SDL_Rect)
+        ProcedureReturn pGetRenderClipRect(*Renderer, *OutRect)
+    EndProcedure
+
+    Procedure.b RenderClipEnabled(*Renderer)
+        ProcedureReturn pRenderClipEnabled(*Renderer)
+    EndProcedure
+
+    Procedure.b SetRenderScale(*Renderer, ScaleX.f, ScaleY.f)
+        ProcedureReturn pSetRenderScale(*Renderer, ScaleX, ScaleY)
+    EndProcedure
+
+    Procedure.b GetRenderScale(*Renderer, *OutScaleX, *OutScaleY)
+        ProcedureReturn pGetRenderScale(*Renderer, *OutScaleX, *OutScaleY)
+    EndProcedure
+
+    Procedure.b SetRenderLogicalPresentation(*Renderer, W.l, H.l, Mode.l)
+        ProcedureReturn pSetRenderLogicalPresentation(*Renderer, W, H, Mode)
+    EndProcedure
+
+    Procedure.b GetRenderLogicalPresentation(*Renderer, *OutW, *OutH, *OutMode)
+        ProcedureReturn pGetRenderLogicalPresentation(*Renderer, *OutW, *OutH, *OutMode)
+    EndProcedure
+
+    Procedure.b GetRenderOutputSize(*Renderer, *OutW, *OutH)
+        ProcedureReturn pGetRenderOutputSize(*Renderer, *OutW, *OutH)
+    EndProcedure
+
+    Procedure.b GetCurrentRenderOutputSize(*Renderer, *OutW, *OutH)
+        ProcedureReturn pGetCurrentRenderOutputSize(*Renderer, *OutW, *OutH)
+    EndProcedure
+
+    Procedure.b RenderCoordinatesFromWindow(*Renderer, WinX.f, WinY.f, *OutX, *OutY)
+        ProcedureReturn pRenderCoordinatesFromWindow(*Renderer, WinX, WinY, *OutX, *OutY)
+    EndProcedure
+
+    Procedure.b RenderCoordinatesToWindow(*Renderer, X.f, Y.f, *OutWinX, *OutWinY)
+        ProcedureReturn pRenderCoordinatesToWindow(*Renderer, X, Y, *OutWinX, *OutWinY)
+    EndProcedure
+
+    Procedure.b ConvertEventToRenderCoordinates(*Renderer, *Event.SDL_Event)
+        ProcedureReturn pConvertEventToRenderCoordinates(*Renderer, *Event)
+    EndProcedure
+
+    Procedure.b SetRenderTarget(*Renderer, *Texture)
+        ProcedureReturn pSetRenderTarget(*Renderer, *Texture)
+    EndProcedure
+
+    Procedure.i GetRenderTarget(*Renderer)
+        ProcedureReturn pGetRenderTarget(*Renderer)
+    EndProcedure
+
+    Procedure.i RenderReadPixels(*Renderer, *Rect.SDL_Rect)
+        ProcedureReturn pRenderReadPixels(*Renderer, *Rect)
+    EndProcedure
+
+    Procedure.i TextureCreate(*Renderer, PixelFormat.l, Access.l, W.l, H.l)
+        ProcedureReturn pCreateTexture(*Renderer, PixelFormat, Access, W, H)
+    EndProcedure
+
+    Procedure.i CreateTextureFromSurface(*Renderer, *Surface)
+        ProcedureReturn pCreateTextureFromSurface(*Renderer, *Surface)
+    EndProcedure
+
+    Procedure DestroyTexture(*Texture)
+        pDestroyTexture(*Texture)
+    EndProcedure
+
+    Procedure.b GetTextureSize(*Texture, *OutW, *OutH)
+        ProcedureReturn pGetTextureSize(*Texture, *OutW, *OutH)
+    EndProcedure
+
+    Procedure.l GetTextureProperties(*Texture)
+        ProcedureReturn pGetTextureProperties(*Texture)
+    EndProcedure
+
+    Procedure.i GetRendererFromTexture(*Texture)
+        ProcedureReturn pGetRendererFromTexture(*Texture)
+    EndProcedure
+
+    Procedure.b SetTextureBlendMode(*Texture, BlendMode.l)
+        ProcedureReturn pSetTextureBlendMode(*Texture, BlendMode)
+    EndProcedure
+
+    Procedure.b GetTextureBlendMode(*Texture, *OutBlendMode)
+        ProcedureReturn pGetTextureBlendMode(*Texture, *OutBlendMode)
+    EndProcedure
+
+    Procedure.b SetTextureAlphaMod(*Texture, Alpha.b)
+        ProcedureReturn pSetTextureAlphaMod(*Texture, Alpha)
+    EndProcedure
+
+    Procedure.b GetTextureAlphaMod(*Texture, *OutAlpha)
+        ProcedureReturn pGetTextureAlphaMod(*Texture, *OutAlpha)
+    EndProcedure
+
+    Procedure.b SetTextureColorMod(*Texture, R.b, G.b, B.b)
+        ProcedureReturn pSetTextureColorMod(*Texture, R, G, B)
+    EndProcedure
+
+    Procedure.b GetTextureColorMod(*Texture, *OutR, *OutG, *OutB)
+        ProcedureReturn pGetTextureColorMod(*Texture, *OutR, *OutG, *OutB)
+    EndProcedure
+
+    Procedure.b SetTextureScaleMode(*Texture, ScaleMode.l)
+        ProcedureReturn pSetTextureScaleMode(*Texture, ScaleMode)
+    EndProcedure
+
+    Procedure.b GetTextureScaleMode(*Texture, *OutScaleMode)
+        ProcedureReturn pGetTextureScaleMode(*Texture, *OutScaleMode)
+    EndProcedure
+
+    Procedure.b SetRenderTextureAddressMode(*Renderer, UMode.l, VMode.l)
+        ProcedureReturn pSetRenderTextureAddressMode(*Renderer, UMode, VMode)
+    EndProcedure
+
+    Procedure.b GetRenderTextureAddressMode(*Renderer, *OutUMode, *OutVMode)
+        ProcedureReturn pGetRenderTextureAddressMode(*Renderer, *OutUMode, *OutVMode)
+    EndProcedure
+
+    Procedure.b UpdateTexture(*Texture, *Rect.SDL_Rect, *Pixels, Pitch.l)
+        ProcedureReturn pUpdateTexture(*Texture, *Rect, *Pixels, Pitch)
+    EndProcedure
+
+    Procedure.b LockTexture(*Texture, *Rect.SDL_Rect, *OutPixelsPtr, *OutPitch)
+        ProcedureReturn pLockTexture(*Texture, *Rect, *OutPixelsPtr, *OutPitch)
+    EndProcedure
+
+    Procedure.b LockTextureToSurface(*Texture, *Rect.SDL_Rect, *OutSurfacePtr)
+        ProcedureReturn pLockTextureToSurface(*Texture, *Rect, *OutSurfacePtr)
+    EndProcedure
+
+    Procedure UnlockTexture(*Texture)
+        pUnlockTexture(*Texture)
+    EndProcedure
+
+    Procedure.b RenderTexture(*Renderer, *Texture, *SrcRect.SDL_FRect, *DstRect.SDL_FRect)
+        ProcedureReturn pRenderTexture(*Renderer, *Texture, *SrcRect, *DstRect)
+    EndProcedure
+
+    Procedure.b RenderTextureRotated(*Renderer, *Texture, *SrcRect.SDL_FRect, *DstRect.SDL_FRect, Angle.d, *Center.SDL_FPoint, Flip.l)
+        ProcedureReturn pRenderTextureRotated(*Renderer, *Texture, *SrcRect, *DstRect, Angle, *Center, Flip)
+    EndProcedure
+
+    Procedure.b RenderTextureTiled(*Renderer, *Texture, *SrcRect.SDL_FRect, Scale.f, *DstRect.SDL_FRect)
+        ProcedureReturn pRenderTextureTiled(*Renderer, *Texture, *SrcRect, Scale, *DstRect)
+    EndProcedure
+
+    Procedure.b RenderTextureAffine(*Renderer, *Texture, *SrcRect.SDL_FRect, *Origin.SDL_FPoint, *Right.SDL_FPoint, *Down.SDL_FPoint)
+        ProcedureReturn pRenderTextureAffine(*Renderer, *Texture, *SrcRect, *Origin, *Right, *Down)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - GPU (Phase 3A)
+    Procedure.l GetNumGPUDrivers()
+        ProcedureReturn pGetNumGPUDrivers()
+    EndProcedure
+
+    Procedure.s GetGPUDriver(Index.l)
+        Protected *Cstr = pGetGPUDriver(Index)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.i CreateGPUDevice(FormatFlags.l, DebugMode.b, Name.s)
+        If Len(Name) = 0
+            ProcedureReturn pCreateGPUDevice(FormatFlags, DebugMode, 0)
+        EndIf
+        Protected ByteCount.l = StringByteLength(Name, #PB_UTF8) + 1
+        Protected *Buf = AllocateMemory(ByteCount)
+        PokeS(*Buf, Name, ByteCount, #PB_UTF8)
+        Protected.i Result = pCreateGPUDevice(FormatFlags, DebugMode, *Buf)
+        FreeMemory(*Buf)
+        ProcedureReturn Result
+    EndProcedure
+
+    Procedure.i CreateGPUDeviceWithProperties(Props.l)
+        ProcedureReturn pCreateGPUDeviceWithProperties(Props)
+    EndProcedure
+
+    Procedure DestroyGPUDevice(*Device)
+        pDestroyGPUDevice(*Device)
+    EndProcedure
+
+    Procedure.s GetGPUDeviceDriver(*Device)
+        Protected *Cstr = pGetGPUDeviceDriver(*Device)
+        If *Cstr = 0 : ProcedureReturn "" : EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.l GetGPUDeviceProperties(*Device)
+        ProcedureReturn pGetGPUDeviceProperties(*Device)
+    EndProcedure
+
+    Procedure.l GetGPUShaderFormats(*Device)
+        ProcedureReturn pGetGPUShaderFormats(*Device)
+    EndProcedure
+
+    Procedure.b ClaimWindowForGPUDevice(*Device, *Window)
+        ProcedureReturn pClaimWindowForGPUDevice(*Device, *Window)
+    EndProcedure
+
+    Procedure ReleaseWindowFromGPUDevice(*Device, *Window)
+        pReleaseWindowFromGPUDevice(*Device, *Window)
+    EndProcedure
+
+    Procedure.b WindowSupportsGPUPresentMode(*Device, *Window, PresentMode.l)
+        ProcedureReturn pWindowSupportsGPUPresentMode(*Device, *Window, PresentMode)
+    EndProcedure
+
+    Procedure.b WindowSupportsGPUSwapchainComposition(*Device, *Window, Composition.l)
+        ProcedureReturn pWindowSupportsGPUSwapchainComposition(*Device, *Window, Composition)
+    EndProcedure
+
+    Procedure.l GetGPUSwapchainTextureFormat(*Device, *Window)
+        ProcedureReturn pGetGPUSwapchainTextureFormat(*Device, *Window)
+    EndProcedure
+
+    Procedure.b SetGPUSwapchainParameters(*Device, *Window, Composition.l, PresentMode.l)
+        ProcedureReturn pSetGPUSwapchainParameters(*Device, *Window, Composition, PresentMode)
+    EndProcedure
+
+    Procedure.b SetGPUAllowedFramesInFlight(*Device, AllowedFramesInFlight.l)
+        ProcedureReturn pSetGPUAllowedFramesInFlight(*Device, AllowedFramesInFlight)
+    EndProcedure
+
+    Procedure.b WaitForGPUSwapchain(*Device, *Window)
+        ProcedureReturn pWaitForGPUSwapchain(*Device, *Window)
+    EndProcedure
+
+    Procedure.i AcquireGPUCommandBuffer(*Device)
+        ProcedureReturn pAcquireGPUCommandBuffer(*Device)
+    EndProcedure
+
+    Procedure.b AcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+        ProcedureReturn pAcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+    EndProcedure
+
+    Procedure.b WaitAndAcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+        ProcedureReturn pWaitAndAcquireGPUSwapchainTexture(*CommandBuffer, *Window, *OutTexturePtr, *OutWidth, *OutHeight)
+    EndProcedure
+
+    Procedure.b SubmitGPUCommandBuffer(*CommandBuffer)
+        ProcedureReturn pSubmitGPUCommandBuffer(*CommandBuffer)
+    EndProcedure
+
+    Procedure.i SubmitGPUCommandBufferAndAcquireFence(*CommandBuffer)
+        ProcedureReturn pSubmitGPUCommandBufferAndAcquireFence(*CommandBuffer)
+    EndProcedure
+
+    Procedure.b CancelGPUCommandBuffer(*CommandBuffer)
+        ProcedureReturn pCancelGPUCommandBuffer(*CommandBuffer)
+    EndProcedure
+
+    Procedure.i BeginGPURenderPass(*CommandBuffer, *ColorTargets.SDL_GPUColorTargetInfo, NumColorTargets.l, *DepthStencilTarget.SDL_GPUDepthStencilTargetInfo)
+        ProcedureReturn pBeginGPURenderPass(*CommandBuffer, *ColorTargets, NumColorTargets, *DepthStencilTarget)
+    EndProcedure
+
+    Procedure EndGPURenderPass(*RenderPass)
+        pEndGPURenderPass(*RenderPass)
+    EndProcedure
+
+    Procedure SetGPUViewport(*RenderPass, *Viewport.SDL_GPUViewport)
+        pSetGPUViewport(*RenderPass, *Viewport)
+    EndProcedure
+
+    Procedure SetGPUScissor(*RenderPass, *Scissor.SDL_Rect)
+        pSetGPUScissor(*RenderPass, *Scissor)
+    EndProcedure
+
+    Procedure.b WaitForGPUFences(*Device, WaitAll.b, *Fences, NumFences.l)
+        ProcedureReturn pWaitForGPUFences(*Device, WaitAll, *Fences, NumFences)
+    EndProcedure
+
+    Procedure.b QueryGPUFence(*Device, *Fence)
+        ProcedureReturn pQueryGPUFence(*Device, *Fence)
+    EndProcedure
+
+    Procedure ReleaseGPUFence(*Device, *Fence)
+        pReleaseGPUFence(*Device, *Fence)
+    EndProcedure
+
+    Procedure.b WaitForGPUIdle(*Device)
+        ProcedureReturn pWaitForGPUIdle(*Device)
+    EndProcedure
+
+    Procedure.l GetGPUTextureFormatFromPixelFormat(PixelFormat.l)
+        ProcedureReturn pGetGPUTextureFormatFromPixelFormat(PixelFormat)
+    EndProcedure
+
+    Procedure.l GetPixelFormatFromGPUTextureFormat(TextureFormat.l)
+        ProcedureReturn pGetPixelFormatFromGPUTextureFormat(TextureFormat)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - GPU (Phase 3B)
+    Procedure.i CreateGPUShader(*Device, *CreateInfo.SDL_GPUShaderCreateInfo)
+        ProcedureReturn pCreateGPUShader(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUShader(*Device, *Shader)
+        pReleaseGPUShader(*Device, *Shader)
+    EndProcedure
+
+    Procedure.i CreateGPUGraphicsPipeline(*Device, *CreateInfo.SDL_GPUGraphicsPipelineCreateInfo)
+        ProcedureReturn pCreateGPUGraphicsPipeline(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUGraphicsPipeline(*Device, *Pipeline)
+        pReleaseGPUGraphicsPipeline(*Device, *Pipeline)
+    EndProcedure
+
+    Procedure.i CreateGPUBuffer(*Device, *CreateInfo.SDL_GPUBufferCreateInfo)
+        ProcedureReturn pCreateGPUBuffer(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUBuffer(*Device, *Buffer)
+        pReleaseGPUBuffer(*Device, *Buffer)
+    EndProcedure
+
+    Procedure SetGPUBufferName(*Device, *Buffer, Name.s)
+        pSetGPUBufferName(*Device, *Buffer, Name)
+    EndProcedure
+
+    Procedure.i CreateGPUTransferBuffer(*Device, *CreateInfo.SDL_GPUTransferBufferCreateInfo)
+        ProcedureReturn pCreateGPUTransferBuffer(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUTransferBuffer(*Device, *TransferBuffer)
+        pReleaseGPUTransferBuffer(*Device, *TransferBuffer)
+    EndProcedure
+
+    Procedure.i MapGPUTransferBuffer(*Device, *TransferBuffer, Cycle.b)
+        ProcedureReturn pMapGPUTransferBuffer(*Device, *TransferBuffer, Cycle)
+    EndProcedure
+
+    Procedure UnmapGPUTransferBuffer(*Device, *TransferBuffer)
+        pUnmapGPUTransferBuffer(*Device, *TransferBuffer)
+    EndProcedure
+
+    Procedure.i BeginGPUCopyPass(*CommandBuffer)
+        ProcedureReturn pBeginGPUCopyPass(*CommandBuffer)
+    EndProcedure
+
+    Procedure EndGPUCopyPass(*CopyPass)
+        pEndGPUCopyPass(*CopyPass)
+    EndProcedure
+
+    Procedure UploadToGPUBuffer(*CopyPass, *Source.SDL_GPUTransferBufferLocation, *Destination.SDL_GPUBufferRegion, Cycle.b)
+        pUploadToGPUBuffer(*CopyPass, *Source, *Destination, Cycle)
+    EndProcedure
+
+    Procedure BindGPUGraphicsPipeline(*RenderPass, *Pipeline)
+        pBindGPUGraphicsPipeline(*RenderPass, *Pipeline)
+    EndProcedure
+
+    Procedure BindGPUVertexBuffers(*RenderPass, FirstSlot.l, *Bindings.SDL_GPUBufferBinding, NumBindings.l)
+        pBindGPUVertexBuffers(*RenderPass, FirstSlot, *Bindings, NumBindings)
+    EndProcedure
+
+    Procedure DrawGPUPrimitives(*RenderPass, NumVertices.l, NumInstances.l, FirstVertex.l, FirstInstance.l)
+        pDrawGPUPrimitives(*RenderPass, NumVertices, NumInstances, FirstVertex, FirstInstance)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - GPU (Phase 3C - textures + samplers + indexed draw)
+    Procedure.i CreateGPUTexture(*Device, *CreateInfo.SDL_GPUTextureCreateInfo)
+        ProcedureReturn pCreateGPUTexture(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUTexture(*Device, *Texture)
+        pReleaseGPUTexture(*Device, *Texture)
+    EndProcedure
+
+    Procedure SetGPUTextureName(*Device, *Texture, Name.s)
+        pSetGPUTextureName(*Device, *Texture, Name)
+    EndProcedure
+
+    Procedure.l CalculateGPUTextureFormatSize(Format.l, Width.l, Height.l, DepthOrLayerCount.l)
+        ProcedureReturn pCalculateGPUTextureFormatSize(Format, Width, Height, DepthOrLayerCount)
+    EndProcedure
+
+    Procedure.i CreateGPUSampler(*Device, *CreateInfo.SDL_GPUSamplerCreateInfo)
+        ProcedureReturn pCreateGPUSampler(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUSampler(*Device, *Sampler)
+        pReleaseGPUSampler(*Device, *Sampler)
+    EndProcedure
+
+    Procedure UploadToGPUTexture(*CopyPass, *Source.SDL_GPUTextureTransferInfo, *Destination.SDL_GPUTextureRegion, Cycle.b)
+        pUploadToGPUTexture(*CopyPass, *Source, *Destination, Cycle)
+    EndProcedure
+
+    Procedure DownloadFromGPUTexture(*CopyPass, *Source.SDL_GPUTextureRegion, *Destination.SDL_GPUTextureTransferInfo)
+        pDownloadFromGPUTexture(*CopyPass, *Source, *Destination)
+    EndProcedure
+
+    Procedure BlitGPUTexture(*CommandBuffer, *Info.SDL_GPUBlitInfo)
+        pBlitGPUTexture(*CommandBuffer, *Info)
+    EndProcedure
+
+    Procedure GenerateMipmapsForGPUTexture(*CommandBuffer, *Texture)
+        pGenerateMipmapsForGPUTexture(*CommandBuffer, *Texture)
+    EndProcedure
+
+    Procedure BindGPUVertexSamplers(*RenderPass, FirstSlot.l, *Bindings.SDL_GPUTextureSamplerBinding, NumBindings.l)
+        pBindGPUVertexSamplers(*RenderPass, FirstSlot, *Bindings, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUFragmentSamplers(*RenderPass, FirstSlot.l, *Bindings.SDL_GPUTextureSamplerBinding, NumBindings.l)
+        pBindGPUFragmentSamplers(*RenderPass, FirstSlot, *Bindings, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUVertexStorageBuffers(*RenderPass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+        pBindGPUVertexStorageBuffers(*RenderPass, FirstSlot, *StorageBuffers, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUFragmentStorageBuffers(*RenderPass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+        pBindGPUFragmentStorageBuffers(*RenderPass, FirstSlot, *StorageBuffers, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUVertexStorageTextures(*RenderPass, FirstSlot.l, *StorageTextures, NumBindings.l)
+        pBindGPUVertexStorageTextures(*RenderPass, FirstSlot, *StorageTextures, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUFragmentStorageTextures(*RenderPass, FirstSlot.l, *StorageTextures, NumBindings.l)
+        pBindGPUFragmentStorageTextures(*RenderPass, FirstSlot, *StorageTextures, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUIndexBuffer(*RenderPass, *Binding.SDL_GPUBufferBinding, IndexElementSize.l)
+        pBindGPUIndexBuffer(*RenderPass, *Binding, IndexElementSize)
+    EndProcedure
+
+    Procedure DrawGPUIndexedPrimitives(*RenderPass, NumIndices.l, NumInstances.l, FirstIndex.l, VertexOffset.l, FirstInstance.l)
+        pDrawGPUIndexedPrimitives(*RenderPass, NumIndices, NumInstances, FirstIndex, VertexOffset, FirstInstance)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - GPU (Phase 3D - uniforms + compute)
+    Procedure PushGPUVertexUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+        pPushGPUVertexUniformData(*CommandBuffer, SlotIndex, *Data, Size)
+    EndProcedure
+
+    Procedure PushGPUFragmentUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+        pPushGPUFragmentUniformData(*CommandBuffer, SlotIndex, *Data, Size)
+    EndProcedure
+
+    Procedure PushGPUComputeUniformData(*CommandBuffer, SlotIndex.l, *Data, Size.l)
+        pPushGPUComputeUniformData(*CommandBuffer, SlotIndex, *Data, Size)
+    EndProcedure
+
+    Procedure.i CreateGPUComputePipeline(*Device, *CreateInfo.SDL_GPUComputePipelineCreateInfo)
+        ProcedureReturn pCreateGPUComputePipeline(*Device, *CreateInfo)
+    EndProcedure
+
+    Procedure ReleaseGPUComputePipeline(*Device, *Pipeline)
+        pReleaseGPUComputePipeline(*Device, *Pipeline)
+    EndProcedure
+
+    Procedure.i BeginGPUComputePass(*CommandBuffer, *StorageTextureBindings.SDL_GPUStorageTextureReadWriteBinding, NumTextureBindings.l, *StorageBufferBindings.SDL_GPUStorageBufferReadWriteBinding, NumBufferBindings.l)
+        ProcedureReturn pBeginGPUComputePass(*CommandBuffer, *StorageTextureBindings, NumTextureBindings, *StorageBufferBindings, NumBufferBindings)
+    EndProcedure
+
+    Procedure EndGPUComputePass(*ComputePass)
+        pEndGPUComputePass(*ComputePass)
+    EndProcedure
+
+    Procedure BindGPUComputePipeline(*ComputePass, *Pipeline)
+        pBindGPUComputePipeline(*ComputePass, *Pipeline)
+    EndProcedure
+
+    Procedure DispatchGPUCompute(*ComputePass, GroupCountX.l, GroupCountY.l, GroupCountZ.l)
+        pDispatchGPUCompute(*ComputePass, GroupCountX, GroupCountY, GroupCountZ)
+    EndProcedure
+
+    Procedure DispatchGPUComputeIndirect(*ComputePass, *Buffer, Offset.l)
+        pDispatchGPUComputeIndirect(*ComputePass, *Buffer, Offset)
+    EndProcedure
+
+    Procedure BindGPUComputeStorageBuffers(*ComputePass, FirstSlot.l, *StorageBuffers, NumBindings.l)
+        pBindGPUComputeStorageBuffers(*ComputePass, FirstSlot, *StorageBuffers, NumBindings)
+    EndProcedure
+
+    Procedure BindGPUComputeStorageTextures(*ComputePass, FirstSlot.l, *StorageTextures, NumBindings.l)
+        pBindGPUComputeStorageTextures(*ComputePass, FirstSlot, *StorageTextures, NumBindings)
     EndProcedure
     ;}
 EndModule
