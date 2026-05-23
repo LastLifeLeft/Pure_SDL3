@@ -2894,6 +2894,130 @@ DeclareModule SDL3
     Declare.b RenderTextureAffine(*Renderer, *Texture, *SrcRect.SDL_FRect, *Origin.SDL_FPoint, *Right.SDL_FPoint, *Down.SDL_FPoint)
     ;}
 
+    ;{ Audio (SDL_audio.h - Phase A: device + stream basics)
+    ; SDL_AudioFormat is a 16-bit bitfield: low byte = bit size, high bits
+    ; encode signed/float/big-endian. Use the named constants below; raw
+    ; bit-manipulation macros (SDL_AUDIO_BITSIZE, _ISFLOAT, etc.) are skipped.
+    #SDL_AUDIO_UNKNOWN  = $0000
+    #SDL_AUDIO_U8       = $0008
+    #SDL_AUDIO_S8       = $8008
+    #SDL_AUDIO_S16LE    = $8010
+    #SDL_AUDIO_S16BE    = $9010
+    #SDL_AUDIO_S32LE    = $8020
+    #SDL_AUDIO_S32BE    = $9020
+    #SDL_AUDIO_F32LE    = $8120
+    #SDL_AUDIO_F32BE    = $9120
+    ; Native-endian aliases (Windows = little-endian, so these match the LE ones).
+    #SDL_AUDIO_S16      = #SDL_AUDIO_S16LE
+    #SDL_AUDIO_S32      = #SDL_AUDIO_S32LE
+    #SDL_AUDIO_F32      = #SDL_AUDIO_F32LE
+
+    ; Magic device IDs - pass these to OpenAudioDeviceStream to use the system default.
+    #SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK  = $FFFFFFFF
+    #SDL_AUDIO_DEVICE_DEFAULT_RECORDING = $FFFFFFFE
+
+    Structure SDL_AudioSpec Align #PB_Structure_AlignC
+        format.l                  ; SDL_AudioFormat (Uint16, padded to int in the struct)
+        channels.l                ; mono = 1, stereo = 2, etc.
+        freq.l                    ; samples per second (Hz)
+    EndStructure
+
+    ; Driver enumeration
+    Declare.l GetNumAudioDrivers()
+    Declare.s GetAudioDriver(Index.l)
+    Declare.s GetCurrentAudioDriver()
+
+    ; Device enumeration
+    Declare.i GetAudioPlaybackDevices(*OutCount)      ; SDL_AudioDeviceID *, FreeMem when done
+    Declare.s GetAudioDeviceName(DeviceID.l)
+
+    ; Stream lifecycle (the high-level "open device + stream + bind" shortcut).
+    ; Callback may be 0 / @YourCallback() (SDLCALL void(*)(*userdata, *stream, additional, total))
+    Declare.i OpenAudioDeviceStream(DeviceID.l, *Spec.SDL_AudioSpec, *Callback, *UserData)
+    Declare   DestroyAudioStream(*Stream)
+    Declare.l GetAudioStreamDevice(*Stream)
+
+    ; Pushing / pulling samples + queue introspection.
+    Declare.b PutAudioStreamData(*Stream, *Buf, Len.l)
+    Declare.l GetAudioStreamQueued(*Stream)
+    Declare.b FlushAudioStream(*Stream)
+
+    ; Playback control (pauses the underlying device the stream is bound to).
+    Declare.b PauseAudioStreamDevice(*Stream)
+    Declare.b ResumeAudioStreamDevice(*Stream)
+    Declare.b AudioStreamDevicePaused(*Stream)
+
+    ; --- Phase B: WAV loading + format conversion ---
+    ; LoadWAV allocates *OutBuf - call FreeMem(PeekI(*OutBuf)) when done.
+    Declare.b LoadWAV(Path.s, *OutSpec.SDL_AudioSpec, *OutBuf, *OutLen)
+    Declare.b ConvertAudioSamples(*SrcSpec.SDL_AudioSpec, *SrcData, SrcLen.l, *DstSpec.SDL_AudioSpec, *OutBuf, *OutLen)
+    Declare.l GetSilenceValueForFormat(Format.l)
+    Declare.s GetAudioFormatName(Format.l)
+
+    ; --- Phase C: manual streams, mixing, gain ---
+    ; Manual device open/close. *Spec can be 0 to use the device's preferred spec.
+    Declare.l OpenAudioDevice(DeviceID.l, *Spec.SDL_AudioSpec)
+    Declare   CloseAudioDevice(DeviceID.l)
+    Declare.b IsAudioDevicePhysical(DeviceID.l)
+    Declare.b IsAudioDevicePlayback(DeviceID.l)
+
+    ; Streams: create + bind to a device (multiple streams on one device auto-mix).
+    Declare.i CreateAudioStream(*SrcSpec.SDL_AudioSpec, *DstSpec.SDL_AudioSpec)
+    Declare.b BindAudioStream(DeviceID.l, *Stream)
+    Declare.b BindAudioStreams(DeviceID.l, *StreamsArray, NumStreams.l)
+    Declare   UnbindAudioStream(*Stream)
+    Declare   UnbindAudioStreams(*StreamsArray, NumStreams.l)
+
+    ; Per-stream format + pitch (frequency ratio = playback speed multiplier).
+    Declare.b GetAudioStreamFormat(*Stream, *OutSrcSpec.SDL_AudioSpec, *OutDstSpec.SDL_AudioSpec)
+    Declare.b SetAudioStreamFormat(*Stream, *SrcSpec.SDL_AudioSpec, *DstSpec.SDL_AudioSpec)
+    Declare.f GetAudioStreamFrequencyRatio(*Stream)
+    Declare.b SetAudioStreamFrequencyRatio(*Stream, Ratio.f)
+
+    ; Gain controls (1.0 = unchanged, 0.0 = silent; can exceed 1.0 for boost).
+    Declare.f GetAudioDeviceGain(DeviceID.l)
+    Declare.b SetAudioDeviceGain(DeviceID.l, Gain.f)
+    Declare.f GetAudioStreamGain(*Stream)
+    Declare.b SetAudioStreamGain(*Stream, Gain.f)
+
+    ; Manual mixer (additive into *Dst, scaling *Src by Volume).
+    Declare.b MixAudio(*Dst, *Src, Format.l, Len.l, Volume.f)
+
+    ; Stream properties (the SDL_PropertiesID-keyed bag of extras).
+    Declare.l GetAudioStreamProperties(*Stream)
+
+    ; --- Phase D: callbacks, recording, channel maps, locking ---
+    ; Recording device enumeration (parallel to GetAudioPlaybackDevices).
+    Declare.i GetAudioRecordingDevices(*OutCount)         ; SDL_AudioDeviceID *, FreeMem when done
+
+    ; Channel maps. Returned int[] is SDL-allocated; FreeMem when done.
+    Declare.i GetAudioDeviceChannelMap(DeviceID.l, *OutCount)
+    Declare.i GetAudioStreamInputChannelMap(*Stream, *OutCount)
+    Declare.b SetAudioStreamInputChannelMap(*Stream, *ChMap, Count.l)
+    Declare.i GetAudioStreamOutputChannelMap(*Stream, *OutCount)
+    Declare.b SetAudioStreamOutputChannelMap(*Stream, *ChMap, Count.l)
+
+    ; Locking - serialize access to the stream from the callback thread.
+    Declare.b LockAudioStream(*Stream)
+    Declare.b UnlockAudioStream(*Stream)
+
+    ; Drop everything currently queued.
+    Declare.b ClearAudioStream(*Stream)
+
+    ; Callbacks. The user writes ProcedureC MyCb(...) and passes @MyCb().
+    ; SDL_AudioStreamCallback signature:
+    ;   void (SDLCALL *cb)(void *userdata, SDL_AudioStream *stream,
+    ;                      int additional_amount, int total_amount)
+    Declare.b SetAudioStreamGetCallback(*Stream, *Callback, *UserData)
+    Declare.b SetAudioStreamPutCallback(*Stream, *Callback, *UserData)
+
+    ; Postmix callback - runs after SDL has mixed everything for a device.
+    ; SDL_AudioPostmixCallback signature:
+    ;   void (SDLCALL *cb)(void *userdata, const SDL_AudioSpec *spec,
+    ;                      float *buffer, int buflen)
+    Declare.b SetAudioPostmixCallback(DeviceID.l, *Callback, *UserData)
+    ;}
+
     ;{ Touch (SDL_touch.h)
     Declare.i GetTouchDevices(*OutCount)         ; SDL_TouchID *, FreeMem when done
     Declare.s GetTouchDeviceName(TouchID.q)
@@ -3907,6 +4031,62 @@ Module SDL3
     PrototypeC.b Proto_RenderTextureTiled(*Renderer, *Texture, *SrcRect, Scale.f, *DstRect)
     PrototypeC.b Proto_RenderTextureAffine(*Renderer, *Texture, *SrcRect, *Origin, *Right, *Down)
 
+    ; Audio (Phase A)
+    PrototypeC.l Proto_GetNumAudioDrivers()
+    PrototypeC.i Proto_GetAudioDriver(Index.l)
+    PrototypeC.i Proto_GetCurrentAudioDriver()
+    PrototypeC.i Proto_GetAudioPlaybackDevices(*OutCount)
+    PrototypeC.i Proto_GetAudioDeviceName(DeviceID.l)
+    PrototypeC.i Proto_OpenAudioDeviceStream(DeviceID.l, *Spec, *Callback, *UserData)
+    PrototypeC   Proto_DestroyAudioStream(*Stream)
+    PrototypeC.l Proto_GetAudioStreamDevice(*Stream)
+    PrototypeC.b Proto_PutAudioStreamData(*Stream, *Buf, Len.l)
+    PrototypeC.l Proto_GetAudioStreamQueued(*Stream)
+    PrototypeC.b Proto_FlushAudioStream(*Stream)
+    PrototypeC.b Proto_PauseAudioStreamDevice(*Stream)
+    PrototypeC.b Proto_ResumeAudioStreamDevice(*Stream)
+    PrototypeC.b Proto_AudioStreamDevicePaused(*Stream)
+    ; LoadWAV's path can't be NULL; safe to use p-utf8 (lifetime ends after call).
+    PrototypeC.b Proto_LoadWAV(Path.p-utf8, *OutSpec, *OutBuf, *OutLen)
+    PrototypeC.b Proto_ConvertAudioSamples(*SrcSpec, *SrcData, SrcLen.l, *DstSpec, *OutBuf, *OutLen)
+    PrototypeC.l Proto_GetSilenceValueForFormat(Format.l)
+    PrototypeC.i Proto_GetAudioFormatName(Format.l)
+
+    ; Audio Phase C
+    PrototypeC.l Proto_OpenAudioDevice(DeviceID.l, *Spec)
+    PrototypeC   Proto_CloseAudioDevice(DeviceID.l)
+    PrototypeC.b Proto_IsAudioDevicePhysical(DeviceID.l)
+    PrototypeC.b Proto_IsAudioDevicePlayback(DeviceID.l)
+    PrototypeC.i Proto_CreateAudioStream(*SrcSpec, *DstSpec)
+    PrototypeC.b Proto_BindAudioStream(DeviceID.l, *Stream)
+    PrototypeC.b Proto_BindAudioStreams(DeviceID.l, *StreamsArray, NumStreams.l)
+    PrototypeC   Proto_UnbindAudioStream(*Stream)
+    PrototypeC   Proto_UnbindAudioStreams(*StreamsArray, NumStreams.l)
+    PrototypeC.b Proto_GetAudioStreamFormat(*Stream, *OutSrcSpec, *OutDstSpec)
+    PrototypeC.b Proto_SetAudioStreamFormat(*Stream, *SrcSpec, *DstSpec)
+    PrototypeC.f Proto_GetAudioStreamFrequencyRatio(*Stream)
+    PrototypeC.b Proto_SetAudioStreamFrequencyRatio(*Stream, Ratio.f)
+    PrototypeC.f Proto_GetAudioDeviceGain(DeviceID.l)
+    PrototypeC.b Proto_SetAudioDeviceGain(DeviceID.l, Gain.f)
+    PrototypeC.f Proto_GetAudioStreamGain(*Stream)
+    PrototypeC.b Proto_SetAudioStreamGain(*Stream, Gain.f)
+    PrototypeC.b Proto_MixAudio(*Dst, *Src, Format.l, Len.l, Volume.f)
+    PrototypeC.l Proto_GetAudioStreamProperties(*Stream)
+
+    ; Audio Phase D
+    PrototypeC.i Proto_GetAudioRecordingDevices(*OutCount)
+    PrototypeC.i Proto_GetAudioDeviceChannelMap(DeviceID.l, *OutCount)
+    PrototypeC.i Proto_GetAudioStreamInputChannelMap(*Stream, *OutCount)
+    PrototypeC.b Proto_SetAudioStreamInputChannelMap(*Stream, *ChMap, Count.l)
+    PrototypeC.i Proto_GetAudioStreamOutputChannelMap(*Stream, *OutCount)
+    PrototypeC.b Proto_SetAudioStreamOutputChannelMap(*Stream, *ChMap, Count.l)
+    PrototypeC.b Proto_LockAudioStream(*Stream)
+    PrototypeC.b Proto_UnlockAudioStream(*Stream)
+    PrototypeC.b Proto_ClearAudioStream(*Stream)
+    PrototypeC.b Proto_SetAudioStreamGetCallback(*Stream, *Callback, *UserData)
+    PrototypeC.b Proto_SetAudioStreamPutCallback(*Stream, *Callback, *UserData)
+    PrototypeC.b Proto_SetAudioPostmixCallback(DeviceID.l, *Callback, *UserData)
+
     PrototypeC.l Proto_GetNumGPUDrivers()
     PrototypeC.i Proto_GetGPUDriver(Index.l)
     ; CreateGPUDevice: same NULL-vs-empty-string concern as CreateRenderer.
@@ -4430,6 +4610,58 @@ Module SDL3
     Global pRenderTextureRotated.Proto_RenderTextureRotated
     Global pRenderTextureTiled.Proto_RenderTextureTiled
     Global pRenderTextureAffine.Proto_RenderTextureAffine
+
+    Global pGetNumAudioDrivers.Proto_GetNumAudioDrivers
+    Global pGetAudioDriver.Proto_GetAudioDriver
+    Global pGetCurrentAudioDriver.Proto_GetCurrentAudioDriver
+    Global pGetAudioPlaybackDevices.Proto_GetAudioPlaybackDevices
+    Global pGetAudioDeviceName.Proto_GetAudioDeviceName
+    Global pOpenAudioDeviceStream.Proto_OpenAudioDeviceStream
+    Global pDestroyAudioStream.Proto_DestroyAudioStream
+    Global pGetAudioStreamDevice.Proto_GetAudioStreamDevice
+    Global pPutAudioStreamData.Proto_PutAudioStreamData
+    Global pGetAudioStreamQueued.Proto_GetAudioStreamQueued
+    Global pFlushAudioStream.Proto_FlushAudioStream
+    Global pPauseAudioStreamDevice.Proto_PauseAudioStreamDevice
+    Global pResumeAudioStreamDevice.Proto_ResumeAudioStreamDevice
+    Global pAudioStreamDevicePaused.Proto_AudioStreamDevicePaused
+    Global pLoadWAV.Proto_LoadWAV
+    Global pConvertAudioSamples.Proto_ConvertAudioSamples
+    Global pGetSilenceValueForFormat.Proto_GetSilenceValueForFormat
+    Global pGetAudioFormatName.Proto_GetAudioFormatName
+
+    Global pOpenAudioDevice.Proto_OpenAudioDevice
+    Global pCloseAudioDevice.Proto_CloseAudioDevice
+    Global pIsAudioDevicePhysical.Proto_IsAudioDevicePhysical
+    Global pIsAudioDevicePlayback.Proto_IsAudioDevicePlayback
+    Global pCreateAudioStream.Proto_CreateAudioStream
+    Global pBindAudioStream.Proto_BindAudioStream
+    Global pBindAudioStreams.Proto_BindAudioStreams
+    Global pUnbindAudioStream.Proto_UnbindAudioStream
+    Global pUnbindAudioStreams.Proto_UnbindAudioStreams
+    Global pGetAudioStreamFormat.Proto_GetAudioStreamFormat
+    Global pSetAudioStreamFormat.Proto_SetAudioStreamFormat
+    Global pGetAudioStreamFrequencyRatio.Proto_GetAudioStreamFrequencyRatio
+    Global pSetAudioStreamFrequencyRatio.Proto_SetAudioStreamFrequencyRatio
+    Global pGetAudioDeviceGain.Proto_GetAudioDeviceGain
+    Global pSetAudioDeviceGain.Proto_SetAudioDeviceGain
+    Global pGetAudioStreamGain.Proto_GetAudioStreamGain
+    Global pSetAudioStreamGain.Proto_SetAudioStreamGain
+    Global pMixAudio.Proto_MixAudio
+    Global pGetAudioStreamProperties.Proto_GetAudioStreamProperties
+
+    Global pGetAudioRecordingDevices.Proto_GetAudioRecordingDevices
+    Global pGetAudioDeviceChannelMap.Proto_GetAudioDeviceChannelMap
+    Global pGetAudioStreamInputChannelMap.Proto_GetAudioStreamInputChannelMap
+    Global pSetAudioStreamInputChannelMap.Proto_SetAudioStreamInputChannelMap
+    Global pGetAudioStreamOutputChannelMap.Proto_GetAudioStreamOutputChannelMap
+    Global pSetAudioStreamOutputChannelMap.Proto_SetAudioStreamOutputChannelMap
+    Global pLockAudioStream.Proto_LockAudioStream
+    Global pUnlockAudioStream.Proto_UnlockAudioStream
+    Global pClearAudioStream.Proto_ClearAudioStream
+    Global pSetAudioStreamGetCallback.Proto_SetAudioStreamGetCallback
+    Global pSetAudioStreamPutCallback.Proto_SetAudioStreamPutCallback
+    Global pSetAudioPostmixCallback.Proto_SetAudioPostmixCallback
 
     Global pGetNumGPUDrivers.Proto_GetNumGPUDrivers
     Global pGetGPUDriver.Proto_GetGPUDriver
@@ -4957,6 +5189,58 @@ Module SDL3
         pRenderTextureRotated              = GetFunction(Library, "SDL_RenderTextureRotated")
         pRenderTextureTiled                = GetFunction(Library, "SDL_RenderTextureTiled")
         pRenderTextureAffine               = GetFunction(Library, "SDL_RenderTextureAffine")
+
+        pGetNumAudioDrivers                     = GetFunction(Library, "SDL_GetNumAudioDrivers")
+        pGetAudioDriver                         = GetFunction(Library, "SDL_GetAudioDriver")
+        pGetCurrentAudioDriver                  = GetFunction(Library, "SDL_GetCurrentAudioDriver")
+        pGetAudioPlaybackDevices                = GetFunction(Library, "SDL_GetAudioPlaybackDevices")
+        pGetAudioDeviceName                     = GetFunction(Library, "SDL_GetAudioDeviceName")
+        pOpenAudioDeviceStream                  = GetFunction(Library, "SDL_OpenAudioDeviceStream")
+        pDestroyAudioStream                     = GetFunction(Library, "SDL_DestroyAudioStream")
+        pGetAudioStreamDevice                   = GetFunction(Library, "SDL_GetAudioStreamDevice")
+        pPutAudioStreamData                     = GetFunction(Library, "SDL_PutAudioStreamData")
+        pGetAudioStreamQueued                   = GetFunction(Library, "SDL_GetAudioStreamQueued")
+        pFlushAudioStream                       = GetFunction(Library, "SDL_FlushAudioStream")
+        pPauseAudioStreamDevice                 = GetFunction(Library, "SDL_PauseAudioStreamDevice")
+        pResumeAudioStreamDevice                = GetFunction(Library, "SDL_ResumeAudioStreamDevice")
+        pAudioStreamDevicePaused                = GetFunction(Library, "SDL_AudioStreamDevicePaused")
+        pLoadWAV                                = GetFunction(Library, "SDL_LoadWAV")
+        pConvertAudioSamples                    = GetFunction(Library, "SDL_ConvertAudioSamples")
+        pGetSilenceValueForFormat               = GetFunction(Library, "SDL_GetSilenceValueForFormat")
+        pGetAudioFormatName                     = GetFunction(Library, "SDL_GetAudioFormatName")
+
+        pOpenAudioDevice                        = GetFunction(Library, "SDL_OpenAudioDevice")
+        pCloseAudioDevice                       = GetFunction(Library, "SDL_CloseAudioDevice")
+        pIsAudioDevicePhysical                  = GetFunction(Library, "SDL_IsAudioDevicePhysical")
+        pIsAudioDevicePlayback                  = GetFunction(Library, "SDL_IsAudioDevicePlayback")
+        pCreateAudioStream                      = GetFunction(Library, "SDL_CreateAudioStream")
+        pBindAudioStream                        = GetFunction(Library, "SDL_BindAudioStream")
+        pBindAudioStreams                       = GetFunction(Library, "SDL_BindAudioStreams")
+        pUnbindAudioStream                      = GetFunction(Library, "SDL_UnbindAudioStream")
+        pUnbindAudioStreams                     = GetFunction(Library, "SDL_UnbindAudioStreams")
+        pGetAudioStreamFormat                   = GetFunction(Library, "SDL_GetAudioStreamFormat")
+        pSetAudioStreamFormat                   = GetFunction(Library, "SDL_SetAudioStreamFormat")
+        pGetAudioStreamFrequencyRatio           = GetFunction(Library, "SDL_GetAudioStreamFrequencyRatio")
+        pSetAudioStreamFrequencyRatio           = GetFunction(Library, "SDL_SetAudioStreamFrequencyRatio")
+        pGetAudioDeviceGain                     = GetFunction(Library, "SDL_GetAudioDeviceGain")
+        pSetAudioDeviceGain                     = GetFunction(Library, "SDL_SetAudioDeviceGain")
+        pGetAudioStreamGain                     = GetFunction(Library, "SDL_GetAudioStreamGain")
+        pSetAudioStreamGain                     = GetFunction(Library, "SDL_SetAudioStreamGain")
+        pMixAudio                               = GetFunction(Library, "SDL_MixAudio")
+        pGetAudioStreamProperties               = GetFunction(Library, "SDL_GetAudioStreamProperties")
+
+        pGetAudioRecordingDevices               = GetFunction(Library, "SDL_GetAudioRecordingDevices")
+        pGetAudioDeviceChannelMap               = GetFunction(Library, "SDL_GetAudioDeviceChannelMap")
+        pGetAudioStreamInputChannelMap          = GetFunction(Library, "SDL_GetAudioStreamInputChannelMap")
+        pSetAudioStreamInputChannelMap          = GetFunction(Library, "SDL_SetAudioStreamInputChannelMap")
+        pGetAudioStreamOutputChannelMap         = GetFunction(Library, "SDL_GetAudioStreamOutputChannelMap")
+        pSetAudioStreamOutputChannelMap         = GetFunction(Library, "SDL_SetAudioStreamOutputChannelMap")
+        pLockAudioStream                        = GetFunction(Library, "SDL_LockAudioStream")
+        pUnlockAudioStream                      = GetFunction(Library, "SDL_UnlockAudioStream")
+        pClearAudioStream                       = GetFunction(Library, "SDL_ClearAudioStream")
+        pSetAudioStreamGetCallback              = GetFunction(Library, "SDL_SetAudioStreamGetCallback")
+        pSetAudioStreamPutCallback              = GetFunction(Library, "SDL_SetAudioStreamPutCallback")
+        pSetAudioPostmixCallback                = GetFunction(Library, "SDL_SetAudioPostmixCallback")
 
         pGetNumGPUDrivers                       = GetFunction(Library, "SDL_GetNumGPUDrivers")
         pGetGPUDriver                           = GetFunction(Library, "SDL_GetGPUDriver")
@@ -6878,6 +7162,232 @@ Module SDL3
 
     Procedure.b RenderTextureAffine(*Renderer, *Texture, *SrcRect.SDL_FRect, *Origin.SDL_FPoint, *Right.SDL_FPoint, *Down.SDL_FPoint)
         ProcedureReturn pRenderTextureAffine(*Renderer, *Texture, *SrcRect, *Origin, *Right, *Down)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Audio (Phase A)
+    Procedure.l GetNumAudioDrivers()
+        ProcedureReturn pGetNumAudioDrivers()
+    EndProcedure
+
+    Procedure.s GetAudioDriver(Index.l)
+        Protected *Cstr = pGetAudioDriver(Index)
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.s GetCurrentAudioDriver()
+        Protected *Cstr = pGetCurrentAudioDriver()
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.i GetAudioPlaybackDevices(*OutCount)
+        ; Returns an SDL-allocated SDL_AudioDeviceID[] of *OutCount entries.
+        ; Caller must FreeMem() the pointer when done.
+        ProcedureReturn pGetAudioPlaybackDevices(*OutCount)
+    EndProcedure
+
+    Procedure.s GetAudioDeviceName(DeviceID.l)
+        ; SDL owns the returned string; do not free it.
+        Protected *Cstr = pGetAudioDeviceName(DeviceID)
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.i OpenAudioDeviceStream(DeviceID.l, *Spec.SDL_AudioSpec, *Callback, *UserData)
+        ; Callback may be 0 (just push data manually). Returns *SDL_AudioStream.
+        ; Note: the device starts PAUSED - call ResumeAudioStreamDevice to play.
+        ProcedureReturn pOpenAudioDeviceStream(DeviceID, *Spec, *Callback, *UserData)
+    EndProcedure
+
+    Procedure DestroyAudioStream(*Stream)
+        pDestroyAudioStream(*Stream)
+    EndProcedure
+
+    Procedure.l GetAudioStreamDevice(*Stream)
+        ProcedureReturn pGetAudioStreamDevice(*Stream)
+    EndProcedure
+
+    Procedure.b PutAudioStreamData(*Stream, *Buf, Len.l)
+        ProcedureReturn pPutAudioStreamData(*Stream, *Buf, Len)
+    EndProcedure
+
+    Procedure.l GetAudioStreamQueued(*Stream)
+        ProcedureReturn pGetAudioStreamQueued(*Stream)
+    EndProcedure
+
+    Procedure.b FlushAudioStream(*Stream)
+        ProcedureReturn pFlushAudioStream(*Stream)
+    EndProcedure
+
+    Procedure.b PauseAudioStreamDevice(*Stream)
+        ProcedureReturn pPauseAudioStreamDevice(*Stream)
+    EndProcedure
+
+    Procedure.b ResumeAudioStreamDevice(*Stream)
+        ProcedureReturn pResumeAudioStreamDevice(*Stream)
+    EndProcedure
+
+    Procedure.b AudioStreamDevicePaused(*Stream)
+        ProcedureReturn pAudioStreamDevicePaused(*Stream)
+    EndProcedure
+
+    ; --- Phase B ---
+    Procedure.b LoadWAV(Path.s, *OutSpec.SDL_AudioSpec, *OutBuf, *OutLen)
+        ; SDL allocates the sample buffer; caller frees with FreeMem(PeekI(*OutBuf)).
+        ProcedureReturn pLoadWAV(Path, *OutSpec, *OutBuf, *OutLen)
+    EndProcedure
+
+    Procedure.b ConvertAudioSamples(*SrcSpec.SDL_AudioSpec, *SrcData, SrcLen.l, *DstSpec.SDL_AudioSpec, *OutBuf, *OutLen)
+        ; Output is SDL-allocated; caller frees with FreeMem(PeekI(*OutBuf)).
+        ProcedureReturn pConvertAudioSamples(*SrcSpec, *SrcData, SrcLen, *DstSpec, *OutBuf, *OutLen)
+    EndProcedure
+
+    Procedure.l GetSilenceValueForFormat(Format.l)
+        ProcedureReturn pGetSilenceValueForFormat(Format)
+    EndProcedure
+
+    Procedure.s GetAudioFormatName(Format.l)
+        ; SDL owns the returned string (static names like "SDL_AUDIO_F32LE").
+        Protected *Cstr = pGetAudioFormatName(Format)
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    ; --- Phase C ---
+    Procedure.l OpenAudioDevice(DeviceID.l, *Spec.SDL_AudioSpec)
+        ProcedureReturn pOpenAudioDevice(DeviceID, *Spec)
+    EndProcedure
+
+    Procedure CloseAudioDevice(DeviceID.l)
+        pCloseAudioDevice(DeviceID)
+    EndProcedure
+
+    Procedure.b IsAudioDevicePhysical(DeviceID.l)
+        ProcedureReturn pIsAudioDevicePhysical(DeviceID)
+    EndProcedure
+
+    Procedure.b IsAudioDevicePlayback(DeviceID.l)
+        ProcedureReturn pIsAudioDevicePlayback(DeviceID)
+    EndProcedure
+
+    Procedure.i CreateAudioStream(*SrcSpec.SDL_AudioSpec, *DstSpec.SDL_AudioSpec)
+        ProcedureReturn pCreateAudioStream(*SrcSpec, *DstSpec)
+    EndProcedure
+
+    Procedure.b BindAudioStream(DeviceID.l, *Stream)
+        ProcedureReturn pBindAudioStream(DeviceID, *Stream)
+    EndProcedure
+
+    Procedure.b BindAudioStreams(DeviceID.l, *StreamsArray, NumStreams.l)
+        ProcedureReturn pBindAudioStreams(DeviceID, *StreamsArray, NumStreams)
+    EndProcedure
+
+    Procedure UnbindAudioStream(*Stream)
+        pUnbindAudioStream(*Stream)
+    EndProcedure
+
+    Procedure UnbindAudioStreams(*StreamsArray, NumStreams.l)
+        pUnbindAudioStreams(*StreamsArray, NumStreams)
+    EndProcedure
+
+    Procedure.b GetAudioStreamFormat(*Stream, *OutSrcSpec.SDL_AudioSpec, *OutDstSpec.SDL_AudioSpec)
+        ProcedureReturn pGetAudioStreamFormat(*Stream, *OutSrcSpec, *OutDstSpec)
+    EndProcedure
+
+    Procedure.b SetAudioStreamFormat(*Stream, *SrcSpec.SDL_AudioSpec, *DstSpec.SDL_AudioSpec)
+        ProcedureReturn pSetAudioStreamFormat(*Stream, *SrcSpec, *DstSpec)
+    EndProcedure
+
+    Procedure.f GetAudioStreamFrequencyRatio(*Stream)
+        ProcedureReturn pGetAudioStreamFrequencyRatio(*Stream)
+    EndProcedure
+
+    Procedure.b SetAudioStreamFrequencyRatio(*Stream, Ratio.f)
+        ProcedureReturn pSetAudioStreamFrequencyRatio(*Stream, Ratio)
+    EndProcedure
+
+    Procedure.f GetAudioDeviceGain(DeviceID.l)
+        ProcedureReturn pGetAudioDeviceGain(DeviceID)
+    EndProcedure
+
+    Procedure.b SetAudioDeviceGain(DeviceID.l, Gain.f)
+        ProcedureReturn pSetAudioDeviceGain(DeviceID, Gain)
+    EndProcedure
+
+    Procedure.f GetAudioStreamGain(*Stream)
+        ProcedureReturn pGetAudioStreamGain(*Stream)
+    EndProcedure
+
+    Procedure.b SetAudioStreamGain(*Stream, Gain.f)
+        ProcedureReturn pSetAudioStreamGain(*Stream, Gain)
+    EndProcedure
+
+    Procedure.b MixAudio(*Dst, *Src, Format.l, Len.l, Volume.f)
+        ProcedureReturn pMixAudio(*Dst, *Src, Format, Len, Volume)
+    EndProcedure
+
+    Procedure.l GetAudioStreamProperties(*Stream)
+        ProcedureReturn pGetAudioStreamProperties(*Stream)
+    EndProcedure
+
+    ; --- Phase D ---
+    Procedure.i GetAudioRecordingDevices(*OutCount)
+        ProcedureReturn pGetAudioRecordingDevices(*OutCount)
+    EndProcedure
+
+    Procedure.i GetAudioDeviceChannelMap(DeviceID.l, *OutCount)
+        ProcedureReturn pGetAudioDeviceChannelMap(DeviceID, *OutCount)
+    EndProcedure
+
+    Procedure.i GetAudioStreamInputChannelMap(*Stream, *OutCount)
+        ProcedureReturn pGetAudioStreamInputChannelMap(*Stream, *OutCount)
+    EndProcedure
+
+    Procedure.b SetAudioStreamInputChannelMap(*Stream, *ChMap, Count.l)
+        ProcedureReturn pSetAudioStreamInputChannelMap(*Stream, *ChMap, Count)
+    EndProcedure
+
+    Procedure.i GetAudioStreamOutputChannelMap(*Stream, *OutCount)
+        ProcedureReturn pGetAudioStreamOutputChannelMap(*Stream, *OutCount)
+    EndProcedure
+
+    Procedure.b SetAudioStreamOutputChannelMap(*Stream, *ChMap, Count.l)
+        ProcedureReturn pSetAudioStreamOutputChannelMap(*Stream, *ChMap, Count)
+    EndProcedure
+
+    Procedure.b LockAudioStream(*Stream)
+        ProcedureReturn pLockAudioStream(*Stream)
+    EndProcedure
+
+    Procedure.b UnlockAudioStream(*Stream)
+        ProcedureReturn pUnlockAudioStream(*Stream)
+    EndProcedure
+
+    Procedure.b ClearAudioStream(*Stream)
+        ProcedureReturn pClearAudioStream(*Stream)
+    EndProcedure
+
+    Procedure.b SetAudioStreamGetCallback(*Stream, *Callback, *UserData)
+        ProcedureReturn pSetAudioStreamGetCallback(*Stream, *Callback, *UserData)
+    EndProcedure
+
+    Procedure.b SetAudioStreamPutCallback(*Stream, *Callback, *UserData)
+        ProcedureReturn pSetAudioStreamPutCallback(*Stream, *Callback, *UserData)
+    EndProcedure
+
+    Procedure.b SetAudioPostmixCallback(DeviceID.l, *Callback, *UserData)
+        ProcedureReturn pSetAudioPostmixCallback(DeviceID, *Callback, *UserData)
     EndProcedure
     ;}
 
