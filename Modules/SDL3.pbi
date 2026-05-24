@@ -885,6 +885,28 @@ DeclareModule SDL3
     #SDL_PIXELFORMAT_BGRA8888     = $16862004
     ;}
 
+    ;{ Surface flags (SDL_surface.h - SDL_SurfaceFlags, Uint32 bitfield)
+    #SDL_SURFACE_PREALLOCATED   = $00000001
+    #SDL_SURFACE_LOCK_NEEDED    = $00000002
+    #SDL_SURFACE_LOCKED         = $00000004
+    #SDL_SURFACE_SIMD_ALIGNED   = $00000008
+    ;}
+
+    ;{ Surface (SDL_surface.h - 8 fields, x64 = 48 bytes after C alignment)
+    ; #PB_Structure_AlignC inserts the same trailing-int padding C does (4 bytes
+    ; after the last int before each pointer field). No manual padding needed.
+    Structure SDL_Surface Align #PB_Structure_AlignC
+        flags.l                ; SDL_SurfaceFlags
+        format.l               ; SDL_PixelFormat
+        w.l
+        h.l
+        pitch.l                ; bytes per row
+        *pixels                ; void *
+        refcount.l
+        *reserved              ; void * (internal)
+    EndStructure
+    ;}
+
     ;{ Window flags (SDL_video.h - SDL_WindowFlags, Uint64 bitfield)
     #SDL_WINDOW_FULLSCREEN          = $0000000000000001
     #SDL_WINDOW_OPENGL              = $0000000000000002
@@ -3018,6 +3040,215 @@ DeclareModule SDL3
     Declare.b SetAudioPostmixCallback(DeviceID.l, *Callback, *UserData)
     ;}
 
+    ;{ Timer (SDL_timer.h - high-resolution clocks, delays, callback timers)
+    ; SDL_TimerID is Uint32. AddTimer's callback signature (ProcedureC):
+    ;   Uint32 cb(void *userdata, SDL_TimerID id, Uint32 interval)
+    ; Returning 0 cancels the timer; returning N reschedules for N ms.
+    ; AddTimerNS uses the .Q (Uint64) variants.
+    Declare.q GetTicks()                       ; ms since SDL init, monotonic
+    Declare.q GetTicksNS()                     ; ns since SDL init, monotonic
+    Declare.q GetPerformanceCounter()          ; raw high-res counter
+    Declare.q GetPerformanceFrequency()        ; counter ticks per second
+    ; Note: `Delay` is reserved by PB even inside modules, so this is DelayMs.
+    Declare   DelayMs(Ms.l)
+    Declare   DelayNS(Ns.q)
+    Declare   DelayPrecise(Ns.q)               ; spin-wait the last bit for vsync-grade accuracy
+    Declare.l AddTimer(Interval.l, *Callback, *UserData)        ; returns SDL_TimerID or 0
+    Declare.l AddTimerNS(Interval.q, *Callback, *UserData)      ; same but ns
+    Declare.b RemoveTimer(TimerID.l)
+    ;}
+
+    ;{ IOStream (SDL_iostream.h - universal byte-stream abstraction)
+    ; SDL_IOStatus
+    #SDL_IO_STATUS_READY      = 0
+    #SDL_IO_STATUS_ERROR      = 1
+    #SDL_IO_STATUS_EOF        = 2
+    #SDL_IO_STATUS_NOT_READY  = 3
+    #SDL_IO_STATUS_READONLY   = 4
+    #SDL_IO_STATUS_WRITEONLY  = 5
+
+    ; SDL_IOWhence
+    #SDL_IO_SEEK_SET = 0
+    #SDL_IO_SEEK_CUR = 1
+    #SDL_IO_SEEK_END = 2
+
+    ; SDL_IOStreamInterface - for SDL_OpenIO with a user-defined source.
+    ; Each field is a C function pointer; in PB you'd set them with @YourProcedureC().
+    ;   size(*userdata)                                       -> Sint64
+    ;   seek(*userdata, offset.q, whence.l)                   -> Sint64
+    ;   read(*userdata, *ptr, size.q, *outStatus)             -> size_t
+    ;   write(*userdata, *ptr, size.q, *outStatus)            -> size_t
+    ;   flush(*userdata, *outStatus)                          -> bool
+    ;   close(*userdata)                                      -> bool
+    Structure SDL_IOStreamInterface Align #PB_Structure_AlignC
+        version.l
+        *size_func
+        *seek_func
+        *read_func
+        *write_func
+        *flush_func
+        *close_func
+    EndStructure
+
+    ; Stream constructors (returns *SDL_IOStream, NULL on failure)
+    Declare.i IOFromFile(Path.s, Mode.s)               ; mode = "r", "w", "r+", "rb", "wb", etc.
+    Declare.i IOFromMem(*Mem, Size.q)                  ; read+write a memory block
+    Declare.i IOFromConstMem(*Mem, Size.q)             ; read-only memory
+    Declare.i IOFromDynamicMem()                       ; grows on write
+    Declare.i OpenIO(*Interface.SDL_IOStreamInterface, *UserData)
+    Declare.b CloseIO(*Context)
+
+    ; Stream introspection
+    Declare.l GetIOProperties(*Context)
+    Declare.l GetIOStatus(*Context)
+    Declare.q GetIOSize(*Context)
+
+    ; Position
+    Declare.q SeekIO(*Context, Offset.q, Whence.l)
+    Declare.q TellIO(*Context)
+
+    ; Raw read / write (returns bytes transferred; 0 = error or EOF; check GetIOStatus)
+    Declare.q ReadIO(*Context, *Ptr, Size.q)
+    Declare.q WriteIO(*Context, *Ptr, Size.q)
+    Declare.b FlushIO(*Context)
+
+    ; Whole-file convenience. LoadFile / LoadFile_IO allocate;
+    ; caller must FreeMem the result.
+    Declare.i LoadFile(Path.s, *OutSize)
+    Declare.i LoadFile_IO(*Src, *OutSize, CloseIO.b)
+    Declare.b SaveFile(Path.s, *Data, DataSize.q)
+    Declare.b SaveFile_IO(*Src, *Data, DataSize.q, CloseIO.b)
+
+    ; Typed reads - write the decoded value to the caller's *out_pointer.
+    ; Each returns bool: TRUE = ok, FALSE = short read / EOF / error.
+    Declare.b ReadU8(*Src, *OutByte)
+    Declare.b ReadS8(*Src, *OutByte)
+    Declare.b ReadU16LE(*Src, *OutWord)
+    Declare.b ReadS16LE(*Src, *OutWord)
+    Declare.b ReadU16BE(*Src, *OutWord)
+    Declare.b ReadS16BE(*Src, *OutWord)
+    Declare.b ReadU32LE(*Src, *OutLong)
+    Declare.b ReadS32LE(*Src, *OutLong)
+    Declare.b ReadU32BE(*Src, *OutLong)
+    Declare.b ReadS32BE(*Src, *OutLong)
+    Declare.b ReadU64LE(*Src, *OutQuad)
+    Declare.b ReadS64LE(*Src, *OutQuad)
+    Declare.b ReadU64BE(*Src, *OutQuad)
+    Declare.b ReadS64BE(*Src, *OutQuad)
+
+    ; Typed writes - take the value by value.
+    Declare.b WriteU8(*Dst, Value.a)
+    Declare.b WriteS8(*Dst, Value.b)
+    Declare.b WriteU16LE(*Dst, Value.u)
+    Declare.b WriteS16LE(*Dst, Value.w)
+    Declare.b WriteU16BE(*Dst, Value.u)
+    Declare.b WriteS16BE(*Dst, Value.w)
+    Declare.b WriteU32LE(*Dst, Value.l)
+    Declare.b WriteS32LE(*Dst, Value.l)
+    Declare.b WriteU32BE(*Dst, Value.l)
+    Declare.b WriteS32BE(*Dst, Value.l)
+    Declare.b WriteU64LE(*Dst, Value.q)
+    Declare.b WriteS64LE(*Dst, Value.q)
+    Declare.b WriteU64BE(*Dst, Value.q)
+    Declare.b WriteS64BE(*Dst, Value.q)
+
+    ; Bonus: LoadWAV_IO - deferred from Audio Phase B because it needed IOStream.
+    Declare.b LoadWAV_IO(*Src, CloseIO.b, *OutSpec.SDL_AudioSpec, *OutBuf, *OutLen)
+    ;}
+
+    ;{ Surface (SDL_surface.h - CPU pixel buffer)
+    ; Lifecycle. CreateSurfaceFrom wraps user-owned pixels (caller still owns them).
+    Declare.i CreateSurface(W.l, H.l, Format.l)
+    Declare.i CreateSurfaceFrom(W.l, H.l, Format.l, *Pixels, Pitch.l)
+    Declare   DestroySurface(*Surface)
+    Declare.i DuplicateSurface(*Surface)
+
+    ; BMP load + save (both file path and IOStream variants).
+    Declare.i LoadBMP(Path.s)
+    Declare.i LoadBMP_IO(*Src, CloseIO.b)
+    Declare.b SaveBMP(*Surface.SDL_Surface, Path.s)
+    Declare.b SaveBMP_IO(*Surface.SDL_Surface, *Dst, CloseIO.b)
+
+    ; Locking - required for direct pixel access if SDL_MustLockSurface returns true.
+    Declare.b LockSurface(*Surface)
+    Declare   UnlockSurface(*Surface)
+    Declare.b MustLockSurface(*Surface.SDL_Surface)   ; PB-side helper, no SDL call
+
+    ; Single-pixel access (slow but convenient).
+    Declare.b ReadSurfacePixel(*Surface, X.l, Y.l, *OutR, *OutG, *OutB, *OutA)
+    Declare.b WriteSurfacePixel(*Surface, X.l, Y.l, R.a, G.a, B.a, A.a)
+
+    ; Blits and fills.
+    Declare.b BlitSurface(*Src, *SrcRect.SDL_Rect, *Dst, *DstRect.SDL_Rect)
+    Declare.b BlitSurfaceScaled(*Src, *SrcRect.SDL_Rect, *Dst, *DstRect.SDL_Rect, ScaleMode.l)
+    Declare.b StretchSurface(*Src, *SrcRect.SDL_Rect, *Dst, *DstRect.SDL_Rect, ScaleMode.l)
+    Declare.b FillSurfaceRects(*Surface, *Rects.SDL_Rect, Count.l, MappedColor.l)
+    Declare.b ClearSurface(*Surface, R.f, G.f, B.f, A.f)
+    Declare.b FlipSurface(*Surface, Flip.l)
+
+    ; Conversion / scaling (returns a NEW surface; caller destroys).
+    Declare.i ConvertSurface(*Surface, Format.l)
+    Declare.i ScaleSurface(*Surface, W.l, H.l, ScaleMode.l)
+
+    ; Color key (transparent pixel value). MappedColor must be obtained from
+    ; MapSurfaceRGB / MapSurfaceRGBA on the SAME surface.
+    Declare.b SetSurfaceColorKey(*Surface, Enabled.b, MappedColor.l)
+    Declare.b GetSurfaceColorKey(*Surface, *OutColor)
+    Declare.b SurfaceHasColorKey(*Surface)
+
+    ; Color / alpha modulation - multiplied into the source during blits.
+    Declare.b SetSurfaceColorMod(*Surface, R.a, G.a, B.a)
+    Declare.b GetSurfaceColorMod(*Surface, *OutR, *OutG, *OutB)
+    Declare.b SetSurfaceAlphaMod(*Surface, Alpha.a)
+    Declare.b GetSurfaceAlphaMod(*Surface, *OutAlpha)
+
+    ; Blend mode per surface (affects blits).
+    Declare.b SetSurfaceBlendMode(*Surface, BlendMode.l)
+    Declare.b GetSurfaceBlendMode(*Surface, *OutBlendMode)
+    ;}
+
+    ;{ Filesystem (SDL_filesystem.h - selective: path utilities only)
+    #SDL_PATHTYPE_NONE      = 0
+    #SDL_PATHTYPE_FILE      = 1
+    #SDL_PATHTYPE_DIRECTORY = 2
+    #SDL_PATHTYPE_OTHER     = 3
+
+    #SDL_ENUM_CONTINUE = 0      ; callback return: keep going
+    #SDL_ENUM_SUCCESS  = 1      ; stop, return ok
+    #SDL_ENUM_FAILURE  = 2      ; stop, return failure
+
+    Structure SDL_PathInfo Align #PB_Structure_AlignC
+        type.l                  ; SDL_PathType
+        size.q                  ; Uint64 bytes
+        create_time.q           ; SDL_Time (Sint64 nanoseconds since Unix epoch)
+        modify_time.q
+        access_time.q
+    EndStructure
+
+    ; Path queries
+    Declare.s GetBasePath()                              ; SDL-owned; do NOT free
+    Declare.s GetPrefPath(Org.s, App.s)                  ; SDL-allocated; wrapper frees
+    ; PB reserves `GetCurrentDirectory`, so we ship this as GetCWD.
+    Declare.s GetCWD()                                   ; SDL-allocated; wrapper frees
+    Declare.b GetPathInfo(Path.s, *OutInfo.SDL_PathInfo)
+
+    ; Directory enumeration. Callback signature (ProcedureC):
+    ;   SDL_EnumerationResult cb(*userdata, dirname.p-utf8, fname.p-utf8)
+    Declare.b EnumerateDirectory(Path.s, *Callback, *UserData)
+    ;}
+
+    ;{ Locale (SDL_locale.h - user's preferred languages)
+    Structure SDL_Locale Align #PB_Structure_AlignC
+        *language               ; const char * - ISO-639 code, never NULL
+        *country                ; const char * - ISO-3166 code, may be NULL
+    EndStructure
+
+    ; Returns SDL_Locale ** (NULL-terminated array of pointers). Caller frees
+    ; the *outer pointer* with FreeMem; the individual locale structs and their
+    ; strings are part of the same single allocation.
+    Declare.i GetPreferredLocales(*OutCount)
+    ;}
+
     ;{ Touch (SDL_touch.h)
     Declare.i GetTouchDevices(*OutCount)         ; SDL_TouchID *, FreeMem when done
     Declare.s GetTouchDeviceName(TouchID.q)
@@ -4087,6 +4318,108 @@ Module SDL3
     PrototypeC.b Proto_SetAudioStreamPutCallback(*Stream, *Callback, *UserData)
     PrototypeC.b Proto_SetAudioPostmixCallback(DeviceID.l, *Callback, *UserData)
 
+    ; Timer
+    PrototypeC.q Proto_GetTicks()
+    PrototypeC.q Proto_GetTicksNS()
+    PrototypeC.q Proto_GetPerformanceCounter()
+    PrototypeC.q Proto_GetPerformanceFrequency()
+    PrototypeC   Proto_Delay(Ms.l)
+    PrototypeC   Proto_DelayNS(Ns.q)
+    PrototypeC   Proto_DelayPrecise(Ns.q)
+    PrototypeC.l Proto_AddTimer(Interval.l, *Callback, *UserData)
+    PrototypeC.l Proto_AddTimerNS(Interval.q, *Callback, *UserData)
+    PrototypeC.b Proto_RemoveTimer(TimerID.l)
+
+    ; IOStream
+    PrototypeC.i Proto_IOFromFile(Path.p-utf8, Mode.p-utf8)
+    PrototypeC.i Proto_IOFromMem(*Mem, Size.q)
+    PrototypeC.i Proto_IOFromConstMem(*Mem, Size.q)
+    PrototypeC.i Proto_IOFromDynamicMem()
+    PrototypeC.i Proto_OpenIO(*Interface, *UserData)
+    PrototypeC.b Proto_CloseIO(*Context)
+    PrototypeC.l Proto_GetIOProperties(*Context)
+    PrototypeC.l Proto_GetIOStatus(*Context)
+    PrototypeC.q Proto_GetIOSize(*Context)
+    PrototypeC.q Proto_SeekIO(*Context, Offset.q, Whence.l)
+    PrototypeC.q Proto_TellIO(*Context)
+    PrototypeC.q Proto_ReadIO(*Context, *Ptr, Size.q)
+    PrototypeC.q Proto_WriteIO(*Context, *Ptr, Size.q)
+    PrototypeC.b Proto_FlushIO(*Context)
+    PrototypeC.i Proto_LoadFile(Path.p-utf8, *OutSize)
+    PrototypeC.i Proto_LoadFile_IO(*Src, *OutSize, CloseIO.b)
+    PrototypeC.b Proto_SaveFile(Path.p-utf8, *Data, DataSize.q)
+    PrototypeC.b Proto_SaveFile_IO(*Src, *Data, DataSize.q, CloseIO.b)
+    PrototypeC.b Proto_ReadU8(*Src, *Out)
+    PrototypeC.b Proto_ReadS8(*Src, *Out)
+    PrototypeC.b Proto_ReadU16LE(*Src, *Out)
+    PrototypeC.b Proto_ReadS16LE(*Src, *Out)
+    PrototypeC.b Proto_ReadU16BE(*Src, *Out)
+    PrototypeC.b Proto_ReadS16BE(*Src, *Out)
+    PrototypeC.b Proto_ReadU32LE(*Src, *Out)
+    PrototypeC.b Proto_ReadS32LE(*Src, *Out)
+    PrototypeC.b Proto_ReadU32BE(*Src, *Out)
+    PrototypeC.b Proto_ReadS32BE(*Src, *Out)
+    PrototypeC.b Proto_ReadU64LE(*Src, *Out)
+    PrototypeC.b Proto_ReadS64LE(*Src, *Out)
+    PrototypeC.b Proto_ReadU64BE(*Src, *Out)
+    PrototypeC.b Proto_ReadS64BE(*Src, *Out)
+    PrototypeC.b Proto_WriteU8(*Dst, Value.a)
+    PrototypeC.b Proto_WriteS8(*Dst, Value.b)
+    PrototypeC.b Proto_WriteU16LE(*Dst, Value.u)
+    PrototypeC.b Proto_WriteS16LE(*Dst, Value.w)
+    PrototypeC.b Proto_WriteU16BE(*Dst, Value.u)
+    PrototypeC.b Proto_WriteS16BE(*Dst, Value.w)
+    PrototypeC.b Proto_WriteU32LE(*Dst, Value.l)
+    PrototypeC.b Proto_WriteS32LE(*Dst, Value.l)
+    PrototypeC.b Proto_WriteU32BE(*Dst, Value.l)
+    PrototypeC.b Proto_WriteS32BE(*Dst, Value.l)
+    PrototypeC.b Proto_WriteU64LE(*Dst, Value.q)
+    PrototypeC.b Proto_WriteS64LE(*Dst, Value.q)
+    PrototypeC.b Proto_WriteU64BE(*Dst, Value.q)
+    PrototypeC.b Proto_WriteS64BE(*Dst, Value.q)
+    PrototypeC.b Proto_LoadWAV_IO(*Src, CloseIO.b, *OutSpec, *OutBuf, *OutLen)
+
+    ; Surface
+    PrototypeC.i Proto_CreateSurface(W.l, H.l, Format.l)
+    PrototypeC.i Proto_CreateSurfaceFrom(W.l, H.l, Format.l, *Pixels, Pitch.l)
+    PrototypeC   Proto_DestroySurface(*Surface)
+    PrototypeC.i Proto_DuplicateSurface(*Surface)
+    PrototypeC.i Proto_LoadBMP(Path.p-utf8)
+    PrototypeC.i Proto_LoadBMP_IO(*Src, CloseIO.b)
+    PrototypeC.b Proto_SaveBMP(*Surface, Path.p-utf8)
+    PrototypeC.b Proto_SaveBMP_IO(*Surface, *Dst, CloseIO.b)
+    PrototypeC.b Proto_LockSurface(*Surface)
+    PrototypeC   Proto_UnlockSurface(*Surface)
+    PrototypeC.b Proto_ReadSurfacePixel(*Surface, X.l, Y.l, *OutR, *OutG, *OutB, *OutA)
+    PrototypeC.b Proto_WriteSurfacePixel(*Surface, X.l, Y.l, R.a, G.a, B.a, A.a)
+    PrototypeC.b Proto_BlitSurface(*Src, *SrcRect, *Dst, *DstRect)
+    PrototypeC.b Proto_BlitSurfaceScaled(*Src, *SrcRect, *Dst, *DstRect, ScaleMode.l)
+    PrototypeC.b Proto_StretchSurface(*Src, *SrcRect, *Dst, *DstRect, ScaleMode.l)
+    PrototypeC.b Proto_FillSurfaceRects(*Surface, *Rects, Count.l, MappedColor.l)
+    PrototypeC.b Proto_ClearSurface(*Surface, R.f, G.f, B.f, A.f)
+    PrototypeC.b Proto_FlipSurface(*Surface, Flip.l)
+    PrototypeC.i Proto_ConvertSurface(*Surface, Format.l)
+    PrototypeC.i Proto_ScaleSurface(*Surface, W.l, H.l, ScaleMode.l)
+    PrototypeC.b Proto_SetSurfaceColorKey(*Surface, Enabled.b, MappedColor.l)
+    PrototypeC.b Proto_GetSurfaceColorKey(*Surface, *OutColor)
+    PrototypeC.b Proto_SurfaceHasColorKey(*Surface)
+    PrototypeC.b Proto_SetSurfaceColorMod(*Surface, R.a, G.a, B.a)
+    PrototypeC.b Proto_GetSurfaceColorMod(*Surface, *OutR, *OutG, *OutB)
+    PrototypeC.b Proto_SetSurfaceAlphaMod(*Surface, Alpha.a)
+    PrototypeC.b Proto_GetSurfaceAlphaMod(*Surface, *OutAlpha)
+    PrototypeC.b Proto_SetSurfaceBlendMode(*Surface, BlendMode.l)
+    PrototypeC.b Proto_GetSurfaceBlendMode(*Surface, *OutBlendMode)
+
+    ; Filesystem (selective)
+    PrototypeC.i Proto_GetBasePath()
+    PrototypeC.i Proto_GetPrefPath(Org.p-utf8, App.p-utf8)
+    PrototypeC.i Proto_GetCurrentDirectory()
+    PrototypeC.b Proto_GetPathInfo(Path.p-utf8, *OutInfo)
+    PrototypeC.b Proto_EnumerateDirectory(Path.p-utf8, *Callback, *UserData)
+
+    ; Locale
+    PrototypeC.i Proto_GetPreferredLocales(*OutCount)
+
     PrototypeC.l Proto_GetNumGPUDrivers()
     PrototypeC.i Proto_GetGPUDriver(Index.l)
     ; CreateGPUDevice: same NULL-vs-empty-string concern as CreateRenderer.
@@ -4662,6 +4995,102 @@ Module SDL3
     Global pSetAudioStreamGetCallback.Proto_SetAudioStreamGetCallback
     Global pSetAudioStreamPutCallback.Proto_SetAudioStreamPutCallback
     Global pSetAudioPostmixCallback.Proto_SetAudioPostmixCallback
+
+    Global pGetTicks.Proto_GetTicks
+    Global pGetTicksNS.Proto_GetTicksNS
+    Global pGetPerformanceCounter.Proto_GetPerformanceCounter
+    Global pGetPerformanceFrequency.Proto_GetPerformanceFrequency
+    Global pDelay.Proto_Delay
+    Global pDelayNS.Proto_DelayNS
+    Global pDelayPrecise.Proto_DelayPrecise
+    Global pAddTimer.Proto_AddTimer
+    Global pAddTimerNS.Proto_AddTimerNS
+    Global pRemoveTimer.Proto_RemoveTimer
+
+    Global pIOFromFile.Proto_IOFromFile
+    Global pIOFromMem.Proto_IOFromMem
+    Global pIOFromConstMem.Proto_IOFromConstMem
+    Global pIOFromDynamicMem.Proto_IOFromDynamicMem
+    Global pOpenIO.Proto_OpenIO
+    Global pCloseIO.Proto_CloseIO
+    Global pGetIOProperties.Proto_GetIOProperties
+    Global pGetIOStatus.Proto_GetIOStatus
+    Global pGetIOSize.Proto_GetIOSize
+    Global pSeekIO.Proto_SeekIO
+    Global pTellIO.Proto_TellIO
+    Global pReadIO.Proto_ReadIO
+    Global pWriteIO.Proto_WriteIO
+    Global pFlushIO.Proto_FlushIO
+    Global pLoadFile.Proto_LoadFile
+    Global pLoadFile_IO.Proto_LoadFile_IO
+    Global pSaveFile.Proto_SaveFile
+    Global pSaveFile_IO.Proto_SaveFile_IO
+    Global pReadU8.Proto_ReadU8
+    Global pReadS8.Proto_ReadS8
+    Global pReadU16LE.Proto_ReadU16LE
+    Global pReadS16LE.Proto_ReadS16LE
+    Global pReadU16BE.Proto_ReadU16BE
+    Global pReadS16BE.Proto_ReadS16BE
+    Global pReadU32LE.Proto_ReadU32LE
+    Global pReadS32LE.Proto_ReadS32LE
+    Global pReadU32BE.Proto_ReadU32BE
+    Global pReadS32BE.Proto_ReadS32BE
+    Global pReadU64LE.Proto_ReadU64LE
+    Global pReadS64LE.Proto_ReadS64LE
+    Global pReadU64BE.Proto_ReadU64BE
+    Global pReadS64BE.Proto_ReadS64BE
+    Global pWriteU8.Proto_WriteU8
+    Global pWriteS8.Proto_WriteS8
+    Global pWriteU16LE.Proto_WriteU16LE
+    Global pWriteS16LE.Proto_WriteS16LE
+    Global pWriteU16BE.Proto_WriteU16BE
+    Global pWriteS16BE.Proto_WriteS16BE
+    Global pWriteU32LE.Proto_WriteU32LE
+    Global pWriteS32LE.Proto_WriteS32LE
+    Global pWriteU32BE.Proto_WriteU32BE
+    Global pWriteS32BE.Proto_WriteS32BE
+    Global pWriteU64LE.Proto_WriteU64LE
+    Global pWriteS64LE.Proto_WriteS64LE
+    Global pWriteU64BE.Proto_WriteU64BE
+    Global pWriteS64BE.Proto_WriteS64BE
+    Global pLoadWAV_IO.Proto_LoadWAV_IO
+
+    Global pCreateSurface.Proto_CreateSurface
+    Global pCreateSurfaceFrom.Proto_CreateSurfaceFrom
+    Global pDestroySurface.Proto_DestroySurface
+    Global pDuplicateSurface.Proto_DuplicateSurface
+    Global pLoadBMP.Proto_LoadBMP
+    Global pLoadBMP_IO.Proto_LoadBMP_IO
+    Global pSaveBMP.Proto_SaveBMP
+    Global pSaveBMP_IO.Proto_SaveBMP_IO
+    Global pLockSurface.Proto_LockSurface
+    Global pUnlockSurface.Proto_UnlockSurface
+    Global pReadSurfacePixel.Proto_ReadSurfacePixel
+    Global pWriteSurfacePixel.Proto_WriteSurfacePixel
+    Global pBlitSurface.Proto_BlitSurface
+    Global pBlitSurfaceScaled.Proto_BlitSurfaceScaled
+    Global pStretchSurface.Proto_StretchSurface
+    Global pFillSurfaceRects.Proto_FillSurfaceRects
+    Global pClearSurface.Proto_ClearSurface
+    Global pFlipSurface.Proto_FlipSurface
+    Global pConvertSurface.Proto_ConvertSurface
+    Global pScaleSurface.Proto_ScaleSurface
+    Global pSetSurfaceColorKey.Proto_SetSurfaceColorKey
+    Global pGetSurfaceColorKey.Proto_GetSurfaceColorKey
+    Global pSurfaceHasColorKey.Proto_SurfaceHasColorKey
+    Global pSetSurfaceColorMod.Proto_SetSurfaceColorMod
+    Global pGetSurfaceColorMod.Proto_GetSurfaceColorMod
+    Global pSetSurfaceAlphaMod.Proto_SetSurfaceAlphaMod
+    Global pGetSurfaceAlphaMod.Proto_GetSurfaceAlphaMod
+    Global pSetSurfaceBlendMode.Proto_SetSurfaceBlendMode
+    Global pGetSurfaceBlendMode.Proto_GetSurfaceBlendMode
+
+    Global pGetBasePath.Proto_GetBasePath
+    Global pGetPrefPath.Proto_GetPrefPath
+    Global pGetCurrentDirectory.Proto_GetCurrentDirectory
+    Global pGetPathInfo.Proto_GetPathInfo
+    Global pEnumerateDirectory.Proto_EnumerateDirectory
+    Global pGetPreferredLocales.Proto_GetPreferredLocales
 
     Global pGetNumGPUDrivers.Proto_GetNumGPUDrivers
     Global pGetGPUDriver.Proto_GetGPUDriver
@@ -5241,6 +5670,102 @@ Module SDL3
         pSetAudioStreamGetCallback              = GetFunction(Library, "SDL_SetAudioStreamGetCallback")
         pSetAudioStreamPutCallback              = GetFunction(Library, "SDL_SetAudioStreamPutCallback")
         pSetAudioPostmixCallback                = GetFunction(Library, "SDL_SetAudioPostmixCallback")
+
+        pGetTicks                               = GetFunction(Library, "SDL_GetTicks")
+        pGetTicksNS                             = GetFunction(Library, "SDL_GetTicksNS")
+        pGetPerformanceCounter                  = GetFunction(Library, "SDL_GetPerformanceCounter")
+        pGetPerformanceFrequency                = GetFunction(Library, "SDL_GetPerformanceFrequency")
+        pDelay                                  = GetFunction(Library, "SDL_Delay")
+        pDelayNS                                = GetFunction(Library, "SDL_DelayNS")
+        pDelayPrecise                           = GetFunction(Library, "SDL_DelayPrecise")
+        pAddTimer                               = GetFunction(Library, "SDL_AddTimer")
+        pAddTimerNS                             = GetFunction(Library, "SDL_AddTimerNS")
+        pRemoveTimer                            = GetFunction(Library, "SDL_RemoveTimer")
+
+        pIOFromFile                             = GetFunction(Library, "SDL_IOFromFile")
+        pIOFromMem                              = GetFunction(Library, "SDL_IOFromMem")
+        pIOFromConstMem                         = GetFunction(Library, "SDL_IOFromConstMem")
+        pIOFromDynamicMem                       = GetFunction(Library, "SDL_IOFromDynamicMem")
+        pOpenIO                                 = GetFunction(Library, "SDL_OpenIO")
+        pCloseIO                                = GetFunction(Library, "SDL_CloseIO")
+        pGetIOProperties                        = GetFunction(Library, "SDL_GetIOProperties")
+        pGetIOStatus                            = GetFunction(Library, "SDL_GetIOStatus")
+        pGetIOSize                              = GetFunction(Library, "SDL_GetIOSize")
+        pSeekIO                                 = GetFunction(Library, "SDL_SeekIO")
+        pTellIO                                 = GetFunction(Library, "SDL_TellIO")
+        pReadIO                                 = GetFunction(Library, "SDL_ReadIO")
+        pWriteIO                                = GetFunction(Library, "SDL_WriteIO")
+        pFlushIO                                = GetFunction(Library, "SDL_FlushIO")
+        pLoadFile                               = GetFunction(Library, "SDL_LoadFile")
+        pLoadFile_IO                            = GetFunction(Library, "SDL_LoadFile_IO")
+        pSaveFile                               = GetFunction(Library, "SDL_SaveFile")
+        pSaveFile_IO                            = GetFunction(Library, "SDL_SaveFile_IO")
+        pReadU8                                 = GetFunction(Library, "SDL_ReadU8")
+        pReadS8                                 = GetFunction(Library, "SDL_ReadS8")
+        pReadU16LE                              = GetFunction(Library, "SDL_ReadU16LE")
+        pReadS16LE                              = GetFunction(Library, "SDL_ReadS16LE")
+        pReadU16BE                              = GetFunction(Library, "SDL_ReadU16BE")
+        pReadS16BE                              = GetFunction(Library, "SDL_ReadS16BE")
+        pReadU32LE                              = GetFunction(Library, "SDL_ReadU32LE")
+        pReadS32LE                              = GetFunction(Library, "SDL_ReadS32LE")
+        pReadU32BE                              = GetFunction(Library, "SDL_ReadU32BE")
+        pReadS32BE                              = GetFunction(Library, "SDL_ReadS32BE")
+        pReadU64LE                              = GetFunction(Library, "SDL_ReadU64LE")
+        pReadS64LE                              = GetFunction(Library, "SDL_ReadS64LE")
+        pReadU64BE                              = GetFunction(Library, "SDL_ReadU64BE")
+        pReadS64BE                              = GetFunction(Library, "SDL_ReadS64BE")
+        pWriteU8                                = GetFunction(Library, "SDL_WriteU8")
+        pWriteS8                                = GetFunction(Library, "SDL_WriteS8")
+        pWriteU16LE                             = GetFunction(Library, "SDL_WriteU16LE")
+        pWriteS16LE                             = GetFunction(Library, "SDL_WriteS16LE")
+        pWriteU16BE                             = GetFunction(Library, "SDL_WriteU16BE")
+        pWriteS16BE                             = GetFunction(Library, "SDL_WriteS16BE")
+        pWriteU32LE                             = GetFunction(Library, "SDL_WriteU32LE")
+        pWriteS32LE                             = GetFunction(Library, "SDL_WriteS32LE")
+        pWriteU32BE                             = GetFunction(Library, "SDL_WriteU32BE")
+        pWriteS32BE                             = GetFunction(Library, "SDL_WriteS32BE")
+        pWriteU64LE                             = GetFunction(Library, "SDL_WriteU64LE")
+        pWriteS64LE                             = GetFunction(Library, "SDL_WriteS64LE")
+        pWriteU64BE                             = GetFunction(Library, "SDL_WriteU64BE")
+        pWriteS64BE                             = GetFunction(Library, "SDL_WriteS64BE")
+        pLoadWAV_IO                             = GetFunction(Library, "SDL_LoadWAV_IO")
+
+        pCreateSurface                          = GetFunction(Library, "SDL_CreateSurface")
+        pCreateSurfaceFrom                      = GetFunction(Library, "SDL_CreateSurfaceFrom")
+        pDestroySurface                         = GetFunction(Library, "SDL_DestroySurface")
+        pDuplicateSurface                       = GetFunction(Library, "SDL_DuplicateSurface")
+        pLoadBMP                                = GetFunction(Library, "SDL_LoadBMP")
+        pLoadBMP_IO                             = GetFunction(Library, "SDL_LoadBMP_IO")
+        pSaveBMP                                = GetFunction(Library, "SDL_SaveBMP")
+        pSaveBMP_IO                             = GetFunction(Library, "SDL_SaveBMP_IO")
+        pLockSurface                            = GetFunction(Library, "SDL_LockSurface")
+        pUnlockSurface                          = GetFunction(Library, "SDL_UnlockSurface")
+        pReadSurfacePixel                       = GetFunction(Library, "SDL_ReadSurfacePixel")
+        pWriteSurfacePixel                      = GetFunction(Library, "SDL_WriteSurfacePixel")
+        pBlitSurface                            = GetFunction(Library, "SDL_BlitSurface")
+        pBlitSurfaceScaled                      = GetFunction(Library, "SDL_BlitSurfaceScaled")
+        pStretchSurface                         = GetFunction(Library, "SDL_StretchSurface")
+        pFillSurfaceRects                       = GetFunction(Library, "SDL_FillSurfaceRects")
+        pClearSurface                           = GetFunction(Library, "SDL_ClearSurface")
+        pFlipSurface                            = GetFunction(Library, "SDL_FlipSurface")
+        pConvertSurface                         = GetFunction(Library, "SDL_ConvertSurface")
+        pScaleSurface                           = GetFunction(Library, "SDL_ScaleSurface")
+        pSetSurfaceColorKey                     = GetFunction(Library, "SDL_SetSurfaceColorKey")
+        pGetSurfaceColorKey                     = GetFunction(Library, "SDL_GetSurfaceColorKey")
+        pSurfaceHasColorKey                     = GetFunction(Library, "SDL_SurfaceHasColorKey")
+        pSetSurfaceColorMod                     = GetFunction(Library, "SDL_SetSurfaceColorMod")
+        pGetSurfaceColorMod                     = GetFunction(Library, "SDL_GetSurfaceColorMod")
+        pSetSurfaceAlphaMod                     = GetFunction(Library, "SDL_SetSurfaceAlphaMod")
+        pGetSurfaceAlphaMod                     = GetFunction(Library, "SDL_GetSurfaceAlphaMod")
+        pSetSurfaceBlendMode                    = GetFunction(Library, "SDL_SetSurfaceBlendMode")
+        pGetSurfaceBlendMode                    = GetFunction(Library, "SDL_GetSurfaceBlendMode")
+
+        pGetBasePath                            = GetFunction(Library, "SDL_GetBasePath")
+        pGetPrefPath                            = GetFunction(Library, "SDL_GetPrefPath")
+        pGetCurrentDirectory                    = GetFunction(Library, "SDL_GetCurrentDirectory")
+        pGetPathInfo                            = GetFunction(Library, "SDL_GetPathInfo")
+        pEnumerateDirectory                     = GetFunction(Library, "SDL_EnumerateDirectory")
+        pGetPreferredLocales                    = GetFunction(Library, "SDL_GetPreferredLocales")
 
         pGetNumGPUDrivers                       = GetFunction(Library, "SDL_GetNumGPUDrivers")
         pGetGPUDriver                           = GetFunction(Library, "SDL_GetGPUDriver")
@@ -7388,6 +7913,420 @@ Module SDL3
 
     Procedure.b SetAudioPostmixCallback(DeviceID.l, *Callback, *UserData)
         ProcedureReturn pSetAudioPostmixCallback(DeviceID, *Callback, *UserData)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Timer (SDL_timer.h)
+    Procedure.q GetTicks()
+        ProcedureReturn pGetTicks()
+    EndProcedure
+
+    Procedure.q GetTicksNS()
+        ProcedureReturn pGetTicksNS()
+    EndProcedure
+
+    Procedure.q GetPerformanceCounter()
+        ProcedureReturn pGetPerformanceCounter()
+    EndProcedure
+
+    Procedure.q GetPerformanceFrequency()
+        ProcedureReturn pGetPerformanceFrequency()
+    EndProcedure
+
+    Procedure DelayMs(Ms.l)
+        pDelay(Ms)
+    EndProcedure
+
+    Procedure DelayNS(Ns.q)
+        pDelayNS(Ns)
+    EndProcedure
+
+    Procedure DelayPrecise(Ns.q)
+        pDelayPrecise(Ns)
+    EndProcedure
+
+    Procedure.l AddTimer(Interval.l, *Callback, *UserData)
+        ProcedureReturn pAddTimer(Interval, *Callback, *UserData)
+    EndProcedure
+
+    Procedure.l AddTimerNS(Interval.q, *Callback, *UserData)
+        ProcedureReturn pAddTimerNS(Interval, *Callback, *UserData)
+    EndProcedure
+
+    Procedure.b RemoveTimer(TimerID.l)
+        ProcedureReturn pRemoveTimer(TimerID)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - IOStream (SDL_iostream.h)
+    Procedure.i IOFromFile(Path.s, Mode.s)
+        ProcedureReturn pIOFromFile(Path, Mode)
+    EndProcedure
+
+    Procedure.i IOFromMem(*Mem, Size.q)
+        ProcedureReturn pIOFromMem(*Mem, Size)
+    EndProcedure
+
+    Procedure.i IOFromConstMem(*Mem, Size.q)
+        ProcedureReturn pIOFromConstMem(*Mem, Size)
+    EndProcedure
+
+    Procedure.i IOFromDynamicMem()
+        ProcedureReturn pIOFromDynamicMem()
+    EndProcedure
+
+    Procedure.i OpenIO(*Interface.SDL_IOStreamInterface, *UserData)
+        ProcedureReturn pOpenIO(*Interface, *UserData)
+    EndProcedure
+
+    Procedure.b CloseIO(*Context)
+        ProcedureReturn pCloseIO(*Context)
+    EndProcedure
+
+    Procedure.l GetIOProperties(*Context)
+        ProcedureReturn pGetIOProperties(*Context)
+    EndProcedure
+
+    Procedure.l GetIOStatus(*Context)
+        ProcedureReturn pGetIOStatus(*Context)
+    EndProcedure
+
+    Procedure.q GetIOSize(*Context)
+        ProcedureReturn pGetIOSize(*Context)
+    EndProcedure
+
+    Procedure.q SeekIO(*Context, Offset.q, Whence.l)
+        ProcedureReturn pSeekIO(*Context, Offset, Whence)
+    EndProcedure
+
+    Procedure.q TellIO(*Context)
+        ProcedureReturn pTellIO(*Context)
+    EndProcedure
+
+    Procedure.q ReadIO(*Context, *Ptr, Size.q)
+        ProcedureReturn pReadIO(*Context, *Ptr, Size)
+    EndProcedure
+
+    Procedure.q WriteIO(*Context, *Ptr, Size.q)
+        ProcedureReturn pWriteIO(*Context, *Ptr, Size)
+    EndProcedure
+
+    Procedure.b FlushIO(*Context)
+        ProcedureReturn pFlushIO(*Context)
+    EndProcedure
+
+    Procedure.i LoadFile(Path.s, *OutSize)
+        ProcedureReturn pLoadFile(Path, *OutSize)
+    EndProcedure
+
+    Procedure.i LoadFile_IO(*Src, *OutSize, CloseIO.b)
+        ProcedureReturn pLoadFile_IO(*Src, *OutSize, CloseIO)
+    EndProcedure
+
+    Procedure.b SaveFile(Path.s, *Data, DataSize.q)
+        ProcedureReturn pSaveFile(Path, *Data, DataSize)
+    EndProcedure
+
+    Procedure.b SaveFile_IO(*Src, *Data, DataSize.q, CloseIO.b)
+        ProcedureReturn pSaveFile_IO(*Src, *Data, DataSize, CloseIO)
+    EndProcedure
+
+    Procedure.b ReadU8(*Src, *Out)
+        ProcedureReturn pReadU8(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS8(*Src, *Out)
+        ProcedureReturn pReadS8(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadU16LE(*Src, *Out)
+        ProcedureReturn pReadU16LE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS16LE(*Src, *Out)
+        ProcedureReturn pReadS16LE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadU16BE(*Src, *Out)
+        ProcedureReturn pReadU16BE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS16BE(*Src, *Out)
+        ProcedureReturn pReadS16BE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadU32LE(*Src, *Out)
+        ProcedureReturn pReadU32LE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS32LE(*Src, *Out)
+        ProcedureReturn pReadS32LE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadU32BE(*Src, *Out)
+        ProcedureReturn pReadU32BE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS32BE(*Src, *Out)
+        ProcedureReturn pReadS32BE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadU64LE(*Src, *Out)
+        ProcedureReturn pReadU64LE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS64LE(*Src, *Out)
+        ProcedureReturn pReadS64LE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadU64BE(*Src, *Out)
+        ProcedureReturn pReadU64BE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b ReadS64BE(*Src, *Out)
+        ProcedureReturn pReadS64BE(*Src, *Out)
+    EndProcedure
+
+    Procedure.b WriteU8(*Dst, Value.a)
+        ProcedureReturn pWriteU8(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS8(*Dst, Value.b)
+        ProcedureReturn pWriteS8(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteU16LE(*Dst, Value.u)
+        ProcedureReturn pWriteU16LE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS16LE(*Dst, Value.w)
+        ProcedureReturn pWriteS16LE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteU16BE(*Dst, Value.u)
+        ProcedureReturn pWriteU16BE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS16BE(*Dst, Value.w)
+        ProcedureReturn pWriteS16BE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteU32LE(*Dst, Value.l)
+        ProcedureReturn pWriteU32LE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS32LE(*Dst, Value.l)
+        ProcedureReturn pWriteS32LE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteU32BE(*Dst, Value.l)
+        ProcedureReturn pWriteU32BE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS32BE(*Dst, Value.l)
+        ProcedureReturn pWriteS32BE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteU64LE(*Dst, Value.q)
+        ProcedureReturn pWriteU64LE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS64LE(*Dst, Value.q)
+        ProcedureReturn pWriteS64LE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteU64BE(*Dst, Value.q)
+        ProcedureReturn pWriteU64BE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b WriteS64BE(*Dst, Value.q)
+        ProcedureReturn pWriteS64BE(*Dst, Value)
+    EndProcedure
+
+    Procedure.b LoadWAV_IO(*Src, CloseIO.b, *OutSpec.SDL_AudioSpec, *OutBuf, *OutLen)
+        ProcedureReturn pLoadWAV_IO(*Src, CloseIO, *OutSpec, *OutBuf, *OutLen)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Surface (SDL_surface.h)
+    Procedure.i CreateSurface(W.l, H.l, Format.l)
+        ProcedureReturn pCreateSurface(W, H, Format)
+    EndProcedure
+
+    Procedure.i CreateSurfaceFrom(W.l, H.l, Format.l, *Pixels, Pitch.l)
+        ProcedureReturn pCreateSurfaceFrom(W, H, Format, *Pixels, Pitch)
+    EndProcedure
+
+    Procedure DestroySurface(*Surface)
+        pDestroySurface(*Surface)
+    EndProcedure
+
+    Procedure.i DuplicateSurface(*Surface)
+        ProcedureReturn pDuplicateSurface(*Surface)
+    EndProcedure
+
+    Procedure.i LoadBMP(Path.s)
+        ProcedureReturn pLoadBMP(Path)
+    EndProcedure
+
+    Procedure.i LoadBMP_IO(*Src, CloseIO.b)
+        ProcedureReturn pLoadBMP_IO(*Src, CloseIO)
+    EndProcedure
+
+    Procedure.b SaveBMP(*Surface.SDL_Surface, Path.s)
+        ProcedureReturn pSaveBMP(*Surface, Path)
+    EndProcedure
+
+    Procedure.b SaveBMP_IO(*Surface.SDL_Surface, *Dst, CloseIO.b)
+        ProcedureReturn pSaveBMP_IO(*Surface, *Dst, CloseIO)
+    EndProcedure
+
+    Procedure.b LockSurface(*Surface)
+        ProcedureReturn pLockSurface(*Surface)
+    EndProcedure
+
+    Procedure UnlockSurface(*Surface)
+        pUnlockSurface(*Surface)
+    EndProcedure
+
+    Procedure.b MustLockSurface(*Surface.SDL_Surface)
+        ; SDL_MustLockSurface is a C macro: (flags & LOCK_NEEDED) == LOCK_NEEDED.
+        ; Implemented inline here, no SDL call needed.
+        If *Surface = 0
+            ProcedureReturn #False
+        EndIf
+        If (*Surface\flags & #SDL_SURFACE_LOCK_NEEDED) = #SDL_SURFACE_LOCK_NEEDED
+            ProcedureReturn #True
+        EndIf
+        ProcedureReturn #False
+    EndProcedure
+
+    Procedure.b ReadSurfacePixel(*Surface, X.l, Y.l, *OutR, *OutG, *OutB, *OutA)
+        ProcedureReturn pReadSurfacePixel(*Surface, X, Y, *OutR, *OutG, *OutB, *OutA)
+    EndProcedure
+
+    Procedure.b WriteSurfacePixel(*Surface, X.l, Y.l, R.a, G.a, B.a, A.a)
+        ProcedureReturn pWriteSurfacePixel(*Surface, X, Y, R, G, B, A)
+    EndProcedure
+
+    Procedure.b BlitSurface(*Src, *SrcRect.SDL_Rect, *Dst, *DstRect.SDL_Rect)
+        ProcedureReturn pBlitSurface(*Src, *SrcRect, *Dst, *DstRect)
+    EndProcedure
+
+    Procedure.b BlitSurfaceScaled(*Src, *SrcRect.SDL_Rect, *Dst, *DstRect.SDL_Rect, ScaleMode.l)
+        ProcedureReturn pBlitSurfaceScaled(*Src, *SrcRect, *Dst, *DstRect, ScaleMode)
+    EndProcedure
+
+    Procedure.b StretchSurface(*Src, *SrcRect.SDL_Rect, *Dst, *DstRect.SDL_Rect, ScaleMode.l)
+        ProcedureReturn pStretchSurface(*Src, *SrcRect, *Dst, *DstRect, ScaleMode)
+    EndProcedure
+
+    Procedure.b FillSurfaceRects(*Surface, *Rects.SDL_Rect, Count.l, MappedColor.l)
+        ProcedureReturn pFillSurfaceRects(*Surface, *Rects, Count, MappedColor)
+    EndProcedure
+
+    Procedure.b ClearSurface(*Surface, R.f, G.f, B.f, A.f)
+        ProcedureReturn pClearSurface(*Surface, R, G, B, A)
+    EndProcedure
+
+    Procedure.b FlipSurface(*Surface, Flip.l)
+        ProcedureReturn pFlipSurface(*Surface, Flip)
+    EndProcedure
+
+    Procedure.i ConvertSurface(*Surface, Format.l)
+        ProcedureReturn pConvertSurface(*Surface, Format)
+    EndProcedure
+
+    Procedure.i ScaleSurface(*Surface, W.l, H.l, ScaleMode.l)
+        ProcedureReturn pScaleSurface(*Surface, W, H, ScaleMode)
+    EndProcedure
+
+    Procedure.b SetSurfaceColorKey(*Surface, Enabled.b, MappedColor.l)
+        ProcedureReturn pSetSurfaceColorKey(*Surface, Enabled, MappedColor)
+    EndProcedure
+
+    Procedure.b GetSurfaceColorKey(*Surface, *OutColor)
+        ProcedureReturn pGetSurfaceColorKey(*Surface, *OutColor)
+    EndProcedure
+
+    Procedure.b SurfaceHasColorKey(*Surface)
+        ProcedureReturn pSurfaceHasColorKey(*Surface)
+    EndProcedure
+
+    Procedure.b SetSurfaceColorMod(*Surface, R.a, G.a, B.a)
+        ProcedureReturn pSetSurfaceColorMod(*Surface, R, G, B)
+    EndProcedure
+
+    Procedure.b GetSurfaceColorMod(*Surface, *OutR, *OutG, *OutB)
+        ProcedureReturn pGetSurfaceColorMod(*Surface, *OutR, *OutG, *OutB)
+    EndProcedure
+
+    Procedure.b SetSurfaceAlphaMod(*Surface, Alpha.a)
+        ProcedureReturn pSetSurfaceAlphaMod(*Surface, Alpha)
+    EndProcedure
+
+    Procedure.b GetSurfaceAlphaMod(*Surface, *OutAlpha)
+        ProcedureReturn pGetSurfaceAlphaMod(*Surface, *OutAlpha)
+    EndProcedure
+
+    Procedure.b SetSurfaceBlendMode(*Surface, BlendMode.l)
+        ProcedureReturn pSetSurfaceBlendMode(*Surface, BlendMode)
+    EndProcedure
+
+    Procedure.b GetSurfaceBlendMode(*Surface, *OutBlendMode)
+        ProcedureReturn pGetSurfaceBlendMode(*Surface, *OutBlendMode)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Filesystem (SDL_filesystem.h - path helpers)
+    Procedure.s GetBasePath()
+        ; SDL caches the result internally; do NOT free.
+        Protected *Cstr = pGetBasePath()
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        ProcedureReturn PeekS(*Cstr, -1, #PB_UTF8)
+    EndProcedure
+
+    Procedure.s GetPrefPath(Org.s, App.s)
+        ; SDL allocates the result; we copy to a PB string and free.
+        Protected *Cstr = pGetPrefPath(Org, App)
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        Protected Result.s = PeekS(*Cstr, -1, #PB_UTF8)
+        pFreeMem(*Cstr)
+        ProcedureReturn Result
+    EndProcedure
+
+    Procedure.s GetCWD()
+        Protected *Cstr = pGetCurrentDirectory()
+        If *Cstr = 0
+            ProcedureReturn ""
+        EndIf
+        Protected Result.s = PeekS(*Cstr, -1, #PB_UTF8)
+        pFreeMem(*Cstr)
+        ProcedureReturn Result
+    EndProcedure
+
+    Procedure.b GetPathInfo(Path.s, *OutInfo.SDL_PathInfo)
+        ProcedureReturn pGetPathInfo(Path, *OutInfo)
+    EndProcedure
+
+    Procedure.b EnumerateDirectory(Path.s, *Callback, *UserData)
+        ProcedureReturn pEnumerateDirectory(Path, *Callback, *UserData)
+    EndProcedure
+    ;}
+
+
+    ;{ Public - Locale (SDL_locale.h)
+    Procedure.i GetPreferredLocales(*OutCount)
+        ; Returns SDL_Locale **; caller must FreeMem the outer pointer.
+        ProcedureReturn pGetPreferredLocales(*OutCount)
     EndProcedure
     ;}
 
